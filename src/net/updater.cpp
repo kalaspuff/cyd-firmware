@@ -142,18 +142,23 @@ void Updater::begin() {
     if (stored_[i].updated() > best->updated()) best = &stored_[i], active = i;
   }
   talks_use_schedule(active == BUILT_IN ? nullptr : best);
-  due_ = link_.ms() + FIRST_MS;
+  begun_ = link_.ms();
+  crashes_ = link_.crashes();
+  due_ = begun_ + (!crashes_ ? FIRST_MS : crashes_ == 1 ? CRASHED_MS : CRASHED_AGAIN_MS);
   const std::lock_guard<std::mutex> lock(mutex_);
   shown_.active = active;
   shown_.next_at = due_;
+  shown_.crashes = crashes_;
   shown_.updated = best->updated();
   for (int r = 0; r < schedule::kRooms; r++) shown_.talks[r] = best->count(schedule::Room(r));
 }
 
 void Updater::step() {
   const uint32_t now = link_.ms();
+  if (crashes_ && now - begun_ >= CALM_MS) link_.forget_crashes(), crashes_ = 0;
   const bool asked = try_now_.exchange(false);
-  const bool soon = wanted.exchange(false) && (!tried_ || now - ended_ >= WANTED_MS);
+  const bool held = !tried_ && crashes_ > 1;  // even if someone waits for the time
+  const bool soon = wanted.exchange(false) && !held && (!tried_ || now - ended_ >= WANTED_MS);
   if (!asked && !soon && int32_t(now - due_) < 0) return;
 
   {
@@ -472,6 +477,8 @@ bool Updater::tell(Console& out, const char* name, const char* args) {
   else if (s.stage != Stage::Waiting) out.line("state %s", stage_name(s.stage));
   else if (int32_t(s.next_at - now) > 0) out.line("state off, on again in %s", ago(s.next_at - now).s);
   else out.line("state off, about to start");
+  if (s.crashes && !s.tried)
+    out.line("waiting longer, after %d restart%s by a crash, a watchdog or a brownout", s.crashes, s.crashes == 1 ? "" : "s in a row");
   out.line("networks %s%s%s%s", EVENT_NETWORK.ssid, *s.extra.ssid ? ", then " : "", s.extra.ssid, *s.extra.password ? " with a password" : "");
   if (s.tried) out.line("last_try %s ago, %s, took %s", ago(now - s.ended_at).s, s.failed ? "failed" : "worked", ago(s.took).s);
   else out.line("last_try none");

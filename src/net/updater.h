@@ -64,6 +64,10 @@ struct Link {
   virtual const uint8_t* slot(int i) = 0;  // kMaxFileSize bytes, or nullptr without flash
   virtual bool store(int slot, size_t at, const void* data, size_t n) = 0;  // from the start on, in order
 
+  // How often in a row we restarted because of a crash, a watchdog or a brownout. It survives those.
+  virtual int crashes() = 0;
+  virtual void forget_crashes() = 0;
+
   virtual void save(const Network& network) = 0;  // the network from the console; without a name: none
   virtual uint32_t free_memory() = 0;
   virtual uint32_t largest_block() = 0;
@@ -78,6 +82,9 @@ struct Link {
 class Updater {
  public:
   static constexpr uint32_t FIRST_MS = 10000, EVERY_MS = 30 * 60000, SOONEST_MS = 60000;
+  // Something in the air may have crashed us, so after that the first try waits: longer once it has
+  // happened twice without CALM_MS of running in between, which is longer than any wait.
+  static constexpr uint32_t CRASHED_MS = 5 * 60000, CRASHED_AGAIN_MS = 30 * 60000, CALM_MS = 60 * 60000;
   static constexpr uint32_t WANTED_MS = 30000;  // the pause between tries while someone waits for the time
 
   Updater(Link& link, const Network& extra);
@@ -129,7 +136,8 @@ class Updater {
   schedule::Schedule built_in_, stored_[SLOTS];
 
   // Only for step().
-  uint32_t due_ = 0, ended_ = 0;
+  uint32_t begun_ = 0, due_ = 0, ended_ = 0;
+  int crashes_ = 0;  // before this start
   int failures_ = 0;
   bool tried_ = false, interrupted_ = false;
   Squeeze squeeze_;
@@ -149,6 +157,7 @@ class Updater {
     char error[TEXT] = "", now[TEXT] = "", result[40] = "";
     uint32_t error_at = 0, ended_at = 0, took = 0, success_at = 0, time_at = 0, next_at = 0;
     uint32_t memory_before = 0, memory_joined = 0, memory_least = 0;
+    int crashes = 0;
     bool tried = false, failed = false, succeeded = false, timed = false;
     int active = BUILT_IN;
     uint32_t updated = 0;
