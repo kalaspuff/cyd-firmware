@@ -15,7 +15,8 @@ struct Runner {
   // What to paint over that frame, row by row, on its way to the display.
   const Overlay& overlay() const { return over_; }
 
-  void tap(int x, int y);       // goes to the open screen, or opens it
+  // Goes to the open screen, or opens it. Just after it opened or closed, a tap doesn't count.
+  void tap(int x, int y);
   // Plays the next effect, after a transition: one of Overlay::Kind, or a random one.
   void next(int kind = Overlay::None);
   bool play(const char* name);  // plays that effect, after a transition; false if there is none
@@ -68,6 +69,7 @@ struct Runner {
   Style style_ = Style::Slam;
   uint32_t stage_ms_ = 0, cover_ms_ = 0, full_ms_ = 0, uncover_ms_ = 0;
   uint32_t calm_ms_ = 0;  // how long nothing may cover the picture again
+  uint32_t deaf_ms_ = 0;  // how long taps don't count
   uint32_t text_at_ = 0;  // when a text interrupts the effect, or 0
   int asked_kind_ = Overlay::None;
   bool asked_text_ = false, text_was_cover_ = true;
