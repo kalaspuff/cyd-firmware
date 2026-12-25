@@ -3,7 +3,9 @@
 #include "core/effect.h"
 
 #define ALL_EFFECTS(X) \
+  X(logo) \
   X(solids) \
+  X(scanner) \
   X(plasma) \
   X(tunnel) \
   X(blobs) \
