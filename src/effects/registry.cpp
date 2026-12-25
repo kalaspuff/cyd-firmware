@@ -16,7 +16,8 @@
   X(blobs) \
   X(rotozoom) \
   X(fire) \
-  X(rings)
+  X(rings) \
+  X(greetings)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)

@@ -5,11 +5,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
+#include "clock.h"
 #include "core/runner.h"
 #include "png.h"
+#include "schedule/schedule.h"
+#include "ui/talks.h"
 
 namespace {
 
@@ -33,6 +38,7 @@ Times are milliseconds since the start. Folders are created as needed.
   --flash MS[:TEXT] show a text
   --now TIME        the wall clock at 0 ms (2026-12-27T14:20:00+01:00)
   --trust TRUST     how far the clock can be trusted: certain (default), uncertain or none
+  --schedule FILE   the talks, instead of the built-in ones (see tools/schedule/build.py)
   --seed N          the random seed (1)
 )";
 
@@ -161,7 +167,15 @@ int main(int argc, char** argv) {
     else if (a == "--gif") gif = v;
     else if (a == "--mp4") mp4 = v;
     else if (a == "--now") now = parse_iso(v);
-    else if (a == "--trust") {
+    else if (a == "--schedule") {
+      static std::vector<char> bytes;
+      static schedule::Schedule talks;
+      std::ifstream in(v, std::ios::binary);
+      bytes.assign(std::istreambuf_iterator<char>(in), {});
+      const schedule::Error error = talks.open(bytes.data(), bytes.size());
+      if (error != schedule::Error::None) die(std::string(v) + ": " + schedule::error_name(error));
+      talks_use_schedule(&talks);
+    } else if (a == "--trust") {
       const std::string t = v;
       if (t == "certain") trust = TimeTrust::Certain;
       else if (t == "uncertain") trust = TimeTrust::Uncertain;
@@ -212,6 +226,7 @@ int main(int argc, char** argv) {
     return sheet.placed < count && n - first >= (count > 1 ? (last - first) * sheet.placed / (count - 1) : 0);
   };
 
+  sim_clock_set(now * 1000, trust);
   size_t next_event = 0;
   double busy_us = 0, worst_us = 0;
   long drawn = 0, written = 0;
@@ -219,6 +234,7 @@ int main(int argc, char** argv) {
   int over = 0;
   for (long n = 0; n <= last; n++) {
     const uint32_t t = uint32_t(n * 1000 / fps);
+    sim_clock(t);
     for (; next_event < events.size() && events[next_event].t_ms <= t; next_event++) {
       const Event& e = events[next_event];
       if (e.what == Event::Tap) runner.tap(e.x, e.y);
@@ -226,9 +242,7 @@ int main(int argc, char** argv) {
       else if (!runner.flash(e.text.empty() ? nullptr : e.text.c_str())) die("too long for the screen: " + e.text);
     }
     const auto before = std::chrono::steady_clock::now();
-    WallTime wall;
-    if (trust != TimeTrust::None) wall = {now + t / 1000, trust};
-    const Palette& pal = runner.frame(t, wall);
+    const Palette& pal = runner.frame(t, clock_now());
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - before).count();
     busy_us += us, worst_us = std::max(worst_us, us), drawn++;
     if (arena.overflowed) die(std::string(runner.playing()) + " asked for more than the arena's 40 KB");
