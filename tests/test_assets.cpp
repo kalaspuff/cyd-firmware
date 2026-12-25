@@ -5,7 +5,10 @@
 
 #include "assets/citizens.h"
 #include "assets/fonts.h"
+#include "assets/icons.h"
 #include "assets/logos.h"
+#include "assets/outlines.h"
+#include "assets/tiles.h"
 #include "check.h"
 #include "core/rng.h"
 
@@ -172,10 +175,67 @@ void test_outlines() {
   draw(canvas, outline, 100, 100, 256, 1, 10, 10);
   CHECK(inked() <= 1);
   draw(canvas, outline, 0, 0, 1 << 20, 1, 0, UINT32_MAX, 3);  // far beyond the screen, and still quick
+  for (const Outline* o : {&OUTLINE_LOGO, &OUTLINE_LOGO_TOP, &OUTLINE_LOGO_LEFT, &OUTLINE_LOGO_RIGHT, &OUTLINE_FLAT_TOP, &OUTLINE_FLAT_LEFT,
+                           &OUTLINE_FLAT_RIGHT, &OUTLINE_ROCKET, &OUTLINE_ROCKET_HULL, &OUTLINE_ROCKET_FLAME, &OUTLINE_CHAOSKNOTEN,
+                           &OUTLINE_PATTERN_0, &OUTLINE_PATTERN_1, &OUTLINE_PATTERN_2, &OUTLINE_PATTERN_3}) {
+    uint32_t length = 0;
+    for (int i = 0; i < o->stroke_count; i++) {
+      const Stroke& st = o->strokes[i];
+      CHECK(st.count >= 1 && st.first + st.count <= o->point_count);
+      length += st.length;
+      for (int k = 0; k < st.count; k++) {
+        const Point p = o->points[st.first + k];
+        CHECK(p.x >= -o->w * 8 - 16 && p.x <= o->w * 8 + 16 && p.y >= -o->h * 8 - 16 && p.y <= o->h * 8 + 16);
+      }
+    }
+    CHECK(length == o->length);
+    // It draws itself: more ink with every step, and all of it at the end.
+    canvas.fill(0);
+    draw(canvas, *o, 160, 120, 256, 1);
+    const int whole = inked();
+    canvas.fill(0);
+    int before = 0;
+    for (uint32_t to = 0; to <= o->length; to += o->length / 8) {
+      draw(canvas, *o, 160, 120, 256, 1, 0, to);
+      CHECK(inked() >= before);
+      before = inked();
+    }
+    CHECK(before > whole * 9 / 10);
+  }
   Rng rng(3);
   for (int i = 0; i < 20000; i++) {
     auto far = [&] { return int(rng.below(2000000)) - 1000000; };
     draw_line(canvas, far(), far(), far(), far(), 1, 1 + int(rng.below(4)));
+  }
+}
+
+void test_tiles() {
+  for (const Tile* t : {&TILE_PATTERN_0, &TILE_PATTERN_1, &TILE_PATTERN_2, &TILE_PATTERN_3, &TILE_SQUARES, &TILE_STARS, &TILE_CROSSES,
+                        &TILE_DIAMONDS, &TILE_LOGO, &TILE_CHAOSKNOTEN, &TILE_HEART, &TILE_SWIRL, &TILE_CAT, &TILE_BARBARA, &FACE_TOP,
+                        &FACE_LEFT, &FACE_RIGHT}) {
+    const int n = t->size();
+    int most = 0;
+    for (int v = 0; v < n; v++)
+      for (int u = 0; u < n; u++) {
+        most = t->at(u, v) > most ? t->at(u, v) : most;
+        CHECK(t->at(u, v) == t->at(u - n, v + 5 * n));
+      }
+    CHECK(most == 15);
+  }
+}
+
+void test_icons() {
+  for (const Bitmap* b : {&CHAOSKNOTEN_200, &BLINKENHEART_46, &BLINKENROCKET_48, &LOCK_24, &KEY_32, &PHONE_22, &KEYBOARD_240, &MATE_64,
+                          &TROJAN_60, &BITSPIDER_48, &STAR_24, &SWIRL_48, &ARROW_24, &TICKS_96}) {
+    canvas.fill(0);
+    draw(canvas, *b, 10, 10, color::Pink);
+    CHECK(inked() > 20);
+  }
+  for (const Image* i : {&ROCKET_200, &ROCKET_BADGE_96, &CAT_64, &HELLO_128, &SMILEY_48, &TV_64, &USB_48, &CHAOSPOST_64}) {
+    canvas.fill(color::Pink);
+    draw(canvas, *i, 10, 10);
+    for (uint8_t p : pixels) CHECK(p != CLEAR);
+    CHECK(pixels[(10 + i->h / 2) * W + 9] == color::Pink);
   }
 }
 
@@ -187,5 +247,7 @@ int main() {
   test_citizens();
   test_pictures();
   test_outlines();
+  test_tiles();
+  test_icons();
   return check_result();
 }

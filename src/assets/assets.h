@@ -1,7 +1,6 @@
 // The 40C3 style guide as data, and what draws it beyond core/canvas.h: pictures with other
 // colors or sizes, citizens with eyes that move, wrapped text, tiles and outlines.
-// README.md lists every asset; tools/assets/build.py makes fonts.*, pictures.*, tiles.* and
-// outlines.*. Nothing here allocates, and all drawing is clipped to the canvas.
+// README.md lists every asset; tools/assets/build.py makes the other files here. Nothing here allocates, and all drawing is clipped to the canvas.
 #pragma once
 
 #include <cstdint>

@@ -57,6 +57,62 @@ A face is a `Piece`: draw `piece.bitmap` at the cube's position plus `piece.x`, 
 
 bip and Blahaj have no pupils: their whole eyes move, by a few pixels. The body is an `Image` (see below), so its colors can be exchanged: pass a table of 16 palette indices as `body_colors`, with `SKIP` for a color to leave out, such as the background of Blahaj (`color::Coral`).
 
+## Icons: `icons.h`
+
+`Bitmap`s, in any one color. The number is the height, or the width where the table says so.
+
+| Name | Sizes | What |
+| --- | --- | --- |
+| `CHAOSKNOTEN` | 200, 96, 48 | the Chaosknoten |
+| `BLINKENHEART` | 168, 84, 46 | the heart of windows, 13 x 8 of them. A window every 14 x 22, 7 x 11 or 4 x 6 px, and 10 x 14, 5 x 7 or 3 x 4 px large |
+| `BLINKENROCKET` | 96, 48 | the rocket in windows |
+| `LOCK` | 96, 48, 24 | a padlock (the guide has none: drawn to match its key) |
+| `KEY` | 128, 64, 32 wide | a key |
+| `PHONE` | 132, 66, 44, 22 | the pixelated telephone |
+| `KEYBOARD` | 240, 120 wide | a keyboard |
+| `MATE` | 200, 96, 64 | a Mate bottle |
+| `TROJAN` | 240, 120, 60 wide | the trojan horse on wheels |
+| `BITSPIDER` | 96, 48 | the spider on its thread |
+| `STAR`, `ARROW`, `SWIRL`, `TICKS` | 48 and 24, 48 and 24 wide, 48, 96 | decorations |
+
+`Image`s, in the fixed colors: `draw(canvas, ROCKET_96, x, y)`.
+
+| Name | Sizes | What |
+| --- | --- | --- |
+| `ROCKET` | 200, 96, 48 | Fairydust, light, its flame `color::Orange`: exchange that color to make it flicker |
+| `ROCKET_BADGE` | 96, 48 | Fairydust, dark on an orange oval |
+| `CAT`, `HELLO` | 64 wide; 128 and 64 wide | a cat's head; two eyes, a nose and a mouth |
+| `SMILEY`, `TV`, `USB` | 48, 64, 48 | icons |
+| `CHAOSPOST` | 128, 64 wide | the Chaospost horn |
+
+## Tiles: `tiles.h`
+
+Seamless squares for rotozoomers and tunnels: `tile.at(u, v)` wraps around, and gives 0 (background) to 15 (ink) with smooth edges. Put a ramp of 16 colors in the palette and add its first index. The ink is thin in the pattern tiles, so zoom in rather than out.
+
+| Tile | Size | What |
+| --- | --- | --- |
+| `TILE_PATTERN_0` to `TILE_PATTERN_3` | 128 | the four line patterns, packed: computers; furniture; cheese and tools; cobwebs and plants |
+| `TILE_SQUARES`, `TILE_STARS` | 64 | the four square icons; stars in a checkerboard |
+| `TILE_CROSSES`, `TILE_DIAMONDS` | 32 | a grid with diagonals; a checkerboard on its corner |
+| `TILE_LOGO`, `TILE_CHAOSKNOTEN`, `TILE_HEART`, `TILE_SWIRL`, `TILE_CAT`, `TILE_BARBARA` | 64 | one icon each |
+| `FACE_TOP`, `FACE_LEFT`, `FACE_RIGHT` | 64 | the logo's faces as squares, for the sides of a cube (these don't repeat seamlessly) |
+
+A tile of 128 takes 16 KB, which fits in the ESP32's 32 KB flash cache, so sampling it at any angle should be fast (not measured yet). If it isn't, copy a tile of 64 to the arena.
+
+## Outlines: `outlines.h`
+
+Polylines, for drawing things line by line: `draw(canvas, OUTLINE_LOGO, cx, cy, scale, color, 0, t_ms / 4, pen)` draws the first `t_ms / 4` pixels of its length, and 256 is the nominal size. To move the points yourself, take `points` (sixteenths of a pixel, around the middle) and `strokes`; a `closed` one goes back to its first point.
+
+| Outline | Nominal size | What |
+| --- | --- | --- |
+| `OUTLINE_LOGO` | 153 x 200 | the cube. `OUTLINE_LOGO_TOP`, `_LEFT` and `_RIGHT` are its faces, around the same middle |
+| `OUTLINE_FLAT_TOP`, `_LEFT`, `_RIGHT` | 64 x 64 | the faces as squares, from -512 to 512, for a cube in 3D |
+| `OUTLINE_ROCKET` | 112 x 200 | Fairydust. `OUTLINE_ROCKET_HULL` and `_FLAME` are its parts |
+| `OUTLINE_CHAOSKNOTEN` | 187 x 200 | its 13 strands, as single lines: a pen of 7 px gives their true width |
+| `OUTLINE_PATTERN_0` to `OUTLINE_PATTERN_3` | 304 wide | the line patterns, as single lines, from left to right |
+
+On a cube, a face's u axis points right and its v axis down in the texture. The left face's right edge joins the right face's left edge. The top's bottom edge (v = 64) joins the top of the left face, and its right edge (u = 64), read upwards, the top of the right face.
+
 ## Kinds of pictures
 
 - `Bitmap`: 1 bit per pixel, for `canvas.blit1` and `draw` with a color.
