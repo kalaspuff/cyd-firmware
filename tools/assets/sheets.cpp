@@ -7,7 +7,10 @@
 
 #include "assets/citizens.h"
 #include "assets/fonts.h"
+#include "assets/icons.h"
 #include "assets/logos.h"
+#include "assets/outlines.h"
+#include "assets/tiles.h"
 #include "core/canvas.h"
 #include "core/palette.h"
 
@@ -175,6 +178,140 @@ void citizens() {
   small.write("small-enlarged");
 }
 
+void icons() {
+  Sheet s(3, 3, 2);
+  draw(screen, ROCKET_200, 4, 20);
+  draw(screen, ROCKET_96, 160, 20);
+  draw(screen, ROCKET_48, 240, 20);
+  draw(screen, ROCKET_BADGE_96, 160, 130);
+  draw(screen, ROCKET_BADGE_48, 264, 130);
+  s.add();
+  draw(screen, CHAOSKNOTEN_200, 4, 20, color::Green);
+  draw(screen, CHAOSKNOTEN_96, 210, 20, color::Pink);
+  draw(screen, CHAOSKNOTEN_48, 210, 130, 1);
+  draw(screen, SWIRL_48, 264, 180, 1);
+  s.add();
+  draw(screen, BLINKENHEART_168, 4, 4, color::Coral);
+  draw(screen, BLINKENHEART_84, 200, 4, color::Green);
+  draw(screen, BLINKENHEART_46, 200, 100, color::Pink);
+  draw(screen, BLINKENROCKET_96, 200, 144, 1);
+  draw(screen, BLINKENROCKET_48, 264, 144, color::Yellow);
+  draw(screen, TICKS_96, 296, 100, color::Green);
+  draw(screen, ARROW_48, 4, 190, color::Green);
+  draw(screen, ARROW_24, 60, 190, color::Green);
+  s.add();
+  draw(screen, PHONE_132, 4, 4, color::Green);
+  draw(screen, PHONE_66, 4, 150, 1);
+  draw(screen, PHONE_44, 130, 150, color::Yellow);
+  draw(screen, PHONE_22, 230, 150, 1);
+  draw(screen, STAR_48, 260, 4, color::Yellow);
+  draw(screen, STAR_24, 260, 70, 1);
+  s.add();
+  draw(screen, KEYBOARD_240, 4, 4, 1);
+  draw(screen, KEYBOARD_120, 4, 120, color::Green);
+  draw(screen, KEY_128, 140, 120, color::Green);
+  draw(screen, KEY_64, 140, 190, 1);
+  draw(screen, KEY_32, 230, 190, color::Yellow);
+  s.add();
+  draw(screen, MATE_200, 4, 20, 1);
+  draw(screen, MATE_96, 80, 20, color::Yellow);
+  draw(screen, MATE_64, 130, 20, color::Orange);
+  draw(screen, LOCK_96, 170, 20, color::Green);
+  draw(screen, LOCK_48, 260, 20, 1);
+  draw(screen, LOCK_24, 260, 90, color::Yellow);
+  draw(screen, BITSPIDER_96, 170, 130, 1);
+  draw(screen, BITSPIDER_48, 220, 130, color::Green);
+  s.add();
+  draw(screen, TROJAN_240, 4, 4, color::Green);
+  draw(screen, TROJAN_120, 4, 120, 1);
+  draw(screen, TROJAN_60, 140, 120, color::Pink);
+  s.add();
+  draw(screen, HELLO_128, 4, 4);
+  draw(screen, HELLO_64, 140, 4);
+  draw(screen, CAT_64, 220, 4);
+  draw(screen, SMILEY_48, 4, 100);
+  draw(screen, TV_64, 70, 100);
+  draw(screen, USB_48, 150, 100);
+  draw(screen, CHAOSPOST_128, 4, 160);
+  draw(screen, CHAOSPOST_64, 150, 170);
+  s.add();
+  s.write("icons");
+}
+
+void outlines() {
+  Sheet s(3, 3, 2);
+  // Each stroke in another color, so that wrong joins and gaps show.
+  auto strokes = [](const Outline& o, int cx, int cy, int scale, int pen) {
+    uint32_t at = 0;
+    for (int i = 0; i < o.stroke_count; i++) {
+      draw(screen, o, cx, cy, scale, uint8_t(1 + i % 10), at, at + o.strokes[i].length, pen);
+      at += o.strokes[i].length;
+    }
+  };
+  strokes(OUTLINE_LOGO, 80, 120, 256, 1);
+  draw(screen, OUTLINE_LOGO, 235, 120, 200, color::Green, 0, OUTLINE_LOGO.length / 2, 3);
+  s.add();
+  strokes(OUTLINE_ROCKET, 80, 120, 256, 1);
+  draw(screen, OUTLINE_ROCKET_HULL, 235, 120, 256, 1, 0, UINT32_MAX, 2);
+  draw(screen, OUTLINE_ROCKET_FLAME, 235, 120, 256, color::Orange, 0, UINT32_MAX, 2);
+  s.add();
+  strokes(OUTLINE_CHAOSKNOTEN, 100, 120, 256, 1);
+  draw(screen, OUTLINE_CHAOSKNOTEN, 260, 120, 140, color::Green, 0, UINT32_MAX, 4);
+  s.add();
+  for (const Outline* o : {&OUTLINE_PATTERN_0, &OUTLINE_PATTERN_1, &OUTLINE_PATTERN_2, &OUTLINE_PATTERN_3}) {
+    strokes(*o, 160, 60, 256, 1);
+    draw(screen, *o, 160, 180, 256, color::Green, 0, o->length * 2 / 3, 2);
+    s.add();
+  }
+  int x = 50;
+  for (const Outline* o : {&OUTLINE_FLAT_TOP, &OUTLINE_FLAT_LEFT, &OUTLINE_FLAT_RIGHT}) {
+    strokes(*o, x, 60, 256, 1);
+    screen.frame(x - 32, 28, 65, 65, color::Brown);
+    x += 100;
+  }
+  x = 60;
+  for (const Outline* o : {&OUTLINE_LOGO_TOP, &OUTLINE_LOGO_LEFT, &OUTLINE_LOGO_RIGHT}) {
+    draw(screen, *o, x, 170, 128, color::Green);
+    x += 90;
+  }
+  s.add();
+  s.write("outlines");
+  Sheet big(2, 2, 3);
+  int i = 0;
+  for (const Outline* o : {&OUTLINE_PATTERN_0, &OUTLINE_PATTERN_1, &OUTLINE_PATTERN_2, &OUTLINE_PATTERN_3}) {
+    strokes(*o, i & 1 ? 0 : 320, 120, 512, 1);
+    i++;
+    big.add();
+  }
+  big.write("outlines-enlarged");
+}
+
+void tiles() {
+  Sheet s(4, 2, 2);
+  auto fill = [](const Tile& t, int x0, int y0, int w, int h) {
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) screen.pixel(x0 + x, y0 + y, uint8_t(16 + t.at(x, y)));
+  };
+  for (const Tile* t : {&TILE_PATTERN_0, &TILE_PATTERN_1, &TILE_PATTERN_2, &TILE_PATTERN_3}) {
+    fill(*t, 0, 0, W, H);
+    s.add();
+  }
+  int i = 0;
+  for (const Tile* t : {&TILE_SQUARES, &TILE_STARS, &TILE_CROSSES, &TILE_DIAMONDS, &TILE_LOGO, &TILE_CHAOSKNOTEN, &TILE_CAT, &TILE_SWIRL,
+                        &TILE_HEART, &TILE_BARBARA}) {
+    fill(*t, i % 2 * 162, i % 4 / 2 * 122, 158, 118);
+    if (++i % 4 == 0) s.add();
+  }
+  i = 0;
+  for (const Tile* t : {&FACE_TOP, &FACE_LEFT, &FACE_RIGHT}) fill(*t, 10 + i++ * 80, 150, 64, 64);
+  s.add();
+  // A rotozoomer.
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) screen.pixel(x, y, uint8_t(16 + TILE_PATTERN_1.at((x * 200 + y * 90) >> 9, (y * 200 - x * 90) >> 9)));
+  s.add();
+  s.write("tiles");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -183,4 +320,7 @@ int main(int argc, char** argv) {
   fonts();
   logos();
   citizens();
+  icons();
+  outlines();
+  tiles();
 }
