@@ -1,0 +1,46 @@
+# cyd-firmware
+
+Firmware for a CYD (ESP32-2432S028: ESP32 without PSRAM, 4 MB flash, 320x240 ILI9341, XPT2046 touch). It loops demo effects, and a tap opens a screen with the 40C3 talks.
+
+## Commands
+
+```sh
+make sim                 # build the simulator, build/sim
+make test                # build and run every tests/test_*.cpp, with the address sanitizer
+build/sim --help         # all options; times are in milliseconds
+build/sim --effect rings --to 8000 --sheet build/out/rings.png     # 16 frames on one sheet
+build/sim --effect rings --to 3000 --shot build/out/r.png --scale 3
+build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole loop; --mp4 too
+build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
+```
+
+## Layout
+
+- `src/core/`: portable C++17, no Arduino or ESP-IDF: canvas, palette, arena, random numbers, sines, `Effect`, `Screen` and the runner.
+- `src/effects/`: one `fx_<name>.cpp` per effect, listed in `registry.cpp`. Portable.
+- `src/ui/`: the talks screens. `ui.cpp` says which `Screen` a tap opens. Portable.
+- `src/schedule/`: the schedule's format, reader and now/next queries. Portable.
+- `src/assets/`: generated fonts and pictures.
+- `src/hal/`: everything ESP32. `src/net/`: WiFi, NTP, schedule updates.
+- `sim/`: the simulator. `tools/`: Python tools, each a `uv run` script with inline dependencies.
+- `tests/test_*.cpp`: standalone programs whose `main()` returns non-zero on failure (`tests/check.h` helps). They run from the top of the repository.
+
+Includes start at `src`: `#include "core/effect.h"`. `make` picks up new `.cpp` files by itself. Portable code compiles with `-Wall -Wextra -Wshadow -Wdouble-promotion -Werror`.
+
+## The drawing contract
+
+- The canvas is 320x240 with one palette index per pixel, and the only full-screen buffer: there is no memory for a second one.
+- Palette indices 0 to 15 are fixed (`color::` in `palette.h`): 0 dark, 1 light, 2 to 13 the style guide's colors 0 to 11, 14 black, 15 white. Effects own 16 to 255; the runner restores the rest.
+- An effect gets 40 KB of scratch, `ctx.arena`, emptied when it starts. No `malloc`, no `new`, and no big members: those take memory while other effects play. Big tables are `const`, so they stay in flash.
+- Motion follows `ctx.t_ms`, which counts from the effect's start, never the frame count.
+- The canvas keeps the previous frame between calls, and nothing else draws on it while an effect plays.
+- No floats in loops over pixels. Aim for 25 frames a second: about 30 ms for each frame on the ESP32.
+- Sending a frame to the display takes 31 ms. By default an effect draws only when that is nearly over. It can draw at the same time, and run about twice as fast, when it returns true from `races_beam()` and gets each row with `canvas.row(y)`, from top to bottom, before it writes to it. `make test` checks that.
+
+## Write an effect
+
+Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>)` to `registry.cpp`. `duration_ms()` sets how long it plays (20 seconds by default). Look at a contact sheet, at a frame at 100% and enlarged, then run `make test`.
+
+## A screen over the effects
+
+A `Screen` (`src/core/screen.h`) gets the canvas and palette as the effect left them, the arena, taps, and a `WallTime`, which says whether the time is certain, uncertain (after a power cut) or unknown.

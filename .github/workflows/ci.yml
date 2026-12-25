@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: Tests and simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: make test
+      - run: make sim
+      - name: Run the loop
+        run: |
+          build/sim --to 60000 --sheet build/out/loop.png --count 40
+          for effect in $(build/sim --list); do
+            build/sim --effect "$effect" --to 20000 --sheet "build/out/$effect.png"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: contact-sheets
+          path: build/out/*.png
