@@ -77,7 +77,7 @@ struct Fake final : Link {
   std::vector<Bytes> flash = std::vector<Bytes>(2, Bytes(schedule::kMaxFileSize, 0xFF));
   bool on = false, room = false, connected = false;
   size_t at = 0;
-  int asked = 0, attempts = 0, connects = 0, stores = 0, joins = 0, dials = 0;
+  int asked = 0, attempts = 0, tries = 0, connects = 0, stores = 0, joins = 0, dials = 0;
   uint32_t dialed = 0;
   std::string sent, saved;
 
@@ -161,7 +161,11 @@ struct Fake final : Link {
     return true;
   }
   void save(const Network& n) override { saved = std::string(n.ssid) + "/" + n.password; }
-  uint32_t free_memory() override { return 50000; }
+  uint32_t memory = 50000, block = 20000, held = 0;
+  uint32_t free_memory() override { return memory - (on ? 30000 : 0) - held; }
+  uint32_t largest_block() override { return std::min(block, free_memory()); }
+  void hold(uint32_t n) override { held = std::min(n, free_memory()); }
+  void let_go() override { held = 0, tries++; }  // as a try ends
   uint32_t least_memory() override { return 12345; }
 };
 
@@ -221,9 +225,9 @@ struct Cyd {
   // Runs until the next attempt is over, and returns how long that waited.
   uint32_t next() {
     const uint32_t from = link.now;
-    const int before = link.attempts;
+    const int before = link.tries;
     uint32_t began = from;
-    while (link.attempts == before) began = link.now, updater->step(), link.pass(200);
+    while (link.tries == before) began = link.now, updater->step(), link.pass(200);
     CHECK(!link.on && !link.room && !link.connected);
     CHECK(link.now - began < 150000);  // no network, however strange, holds it for longer
     return began - from;
@@ -250,7 +254,7 @@ void good() {
   CHECK(c.next() < 11000 + 200);
   CHECK(on_time(c) && c.link.asked == 2);
   CHECK(c.shows("wifi", "ago, worked") && c.shows("wifi", "schedule new talks") && c.shows("wifi", "last_error none"));
-  CHECK(c.shows("wifi", "heap 50000 before the last try, 50000 once joined, 12345 at least"));
+  CHECK(c.shows("wifi", "heap 50000 before the last try, 20000 once joined, 12345 at least"));
   CHECK(c.shows("schedule", "copy downloaded, in slot 0") && c.shows("schedule", "talks 3"));
   CHECK(c.link.sent.find("GET /kalaspuff/cyd-firmware/schedule-data/schedule.bin HTTP/1.1\r\nHost: raw.githubusercontent.com\r\n") == 0);
 
@@ -338,6 +342,48 @@ void networks() {
     CHECK(c.shows("wifi set x " + std::string(64, 'p'), "err "));
     CHECK(c.shows("help", "wifi try"));
   }
+}
+
+void low_memory() {
+  Cyd c;
+  c.link.answer = http(file(1));
+  const auto refused = [&](const std::string& why) {
+    c.failed(why);
+    CHECK(c.link.held == 0 && c.shows("schedule", "built into"));
+  };
+  // Each stage is refused on its own, for the sum or for the largest block, and nothing after it is tried.
+  c.link.memory = 35999;
+  refused("WiFi: too little memory, 35999 bytes free (needs 36000), 20000 in one piece (needs 8000)");
+  c.link.memory = 50000, c.link.block = 7999;
+  refused("WiFi: too little memory, 50000 bytes free (needs 36000), 7999 in one piece (needs 8000)");
+  CHECK(c.link.attempts == 0 && c.link.joins == 0);
+  c.link.block = 20000, c.link.memory = 37999;
+  refused("joining: too little memory, 7999 bytes free (needs 8000), 7999 in one piece (needs 2500)");
+  CHECK(c.link.attempts == 1 && c.link.joins == 0);
+  c.link.memory = 43999;
+  refused("schedule: too little memory, 13999 bytes free");
+  CHECK(c.link.dials == 0 && on_time(c));  // but the time is right
+  c.link.memory = 50000;
+
+  // The same from the console, for one try each.
+  const auto squeezed = [&](const std::string& how, const std::string& why) {
+    CHECK(c.shows("wifi try " + how, "ok"));
+    refused(why);
+    CHECK(c.link.now < 40 * MINUTE);  // it starts at once
+  };
+  const int dials = c.link.dials, joins = c.link.joins;
+  squeezed("14001", "WiFi: too little memory, 35999");
+  squeezed("99999 start", "WiFi: too little memory, 0 ");
+  squeezed("12001 join", "joining: too little memory, 7999");
+  CHECK(c.link.joins == joins);
+  squeezed("6001 download", "schedule: too little memory, 13999");
+  CHECK(c.link.dials == dials);
+  for (const char* bad : {"0", "-5", "x", "5x", "99999999", "5000 now", "5000 start unchecked", "5000 join blindly", "5000 join unchecked 5"})
+    CHECK(c.shows("wifi try " + std::string(bad), "err wifi try"));
+  // Unchecked, it goes on with what there is. And the next one is a normal one again, soon.
+  CHECK(c.shows("wifi try 19000 download unchecked", "ok"));
+  c.worked("new talks");
+  CHECK(c.link.held == 0);
 }
 
 void times() {
@@ -651,6 +697,7 @@ void noise() {
 int main() {
   good();
   networks();
+  low_memory();
   times();
   downloads();
   power_cuts();

@@ -66,6 +66,9 @@ struct Link {
 
   virtual void save(const Network& network) = 0;  // the network from the console; without a name: none
   virtual uint32_t free_memory() = 0;
+  virtual uint32_t largest_block() = 0;
+  virtual void hold(uint32_t bytes) = 0;  // takes that much memory, or what there is, until let_go(): for tests
+  virtual void let_go() = 0;
   virtual uint32_t least_memory() = 0;  // the least that was free between the last radio_on() and radio_off()
 
  protected:
@@ -95,7 +98,19 @@ class Updater {
   enum class Stage : uint8_t { Waiting, Starting, Joining, Address, Time, Room, Connecting, Fetching, Checking };
   static const char* stage_name(Stage stage);
 
+  struct Need {
+    uint32_t free, block;
+  };
+  // A test from the console, for one try: takes memory away as a stage begins.
+  struct Squeeze {
+    uint32_t bytes = 0;
+    Stage from = Stage::Starting;
+    bool unchecked = false;
+  };
+
   void attempt();
+  static bool squeeze_from(const char* args, Squeeze& squeeze);
+  bool enough(Stage stage, const char* what, const Need& need);
   bool join();
   bool join(const Network& network);
   void sync_time();
@@ -117,6 +132,7 @@ class Updater {
   uint32_t due_ = 0, ended_ = 0;
   int failures_ = 0;
   bool tried_ = false, interrupted_ = false;
+  Squeeze squeeze_;
   bool known_ = false;  // that it was known_ms_ at known_at_, by NTP or HTTPS
   int64_t known_ms_ = 0, jump_ms_ = 0;
   uint32_t known_at_ = 0;
@@ -127,6 +143,7 @@ class Updater {
   std::mutex mutex_;
   struct {
     Network extra;
+    Squeeze squeeze;
     Stage stage = Stage::Waiting;
     char joining[33] = "";
     char error[TEXT] = "", now[TEXT] = "", result[40] = "";

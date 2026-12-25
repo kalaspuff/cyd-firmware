@@ -12,10 +12,10 @@
 
 namespace {
 
-constexpr int STRIP_ROWS = 8, STRIP_BYTES = W * STRIP_ROWS * 2;
+constexpr int STRIP_ROWS = 4, STRIP_BYTES = W * STRIP_ROWS * 2;
 // The canvas is free for the next frame this many strips before the last one is sent. Each one
-// more saves an effect that doesn't race the beam 1 ms, and costs 5 KB that WiFi needs too.
-constexpr int STRIPS = 4;
+// more saves an effect that doesn't race the beam 0.5 ms, and costs 2.5 KB that WiFi needs too.
+constexpr int STRIPS = 5;
 
 const uint8_t* canvas = nullptr;
 uint16_t colors[256];          // in the byte order of the display
@@ -26,6 +26,7 @@ std::atomic<uint8_t> mode{0};  // see mode_bits
 TaskHandle_t sender = nullptr, drawer = nullptr;
 uint32_t waited_us = 0;
 std::atomic<uint32_t> slowest_us{0};  // strip since someone asked
+std::atomic<uint32_t> longest_gap_us{0}, gaps{0};
 
 enum : uint8_t { FLIPPED = 1, INVERTED = 2, RGB = 4 };
 uint8_t mode_bits(const PanelMode& m) { return uint8_t((m.flipped ? FLIPPED : 0) | (m.inverted ? INVERTED : 0) | (m.rgb ? RGB : 0)); }
@@ -57,6 +58,16 @@ void fill_strip(int strip, uint32_t* out) {
 spi_device_handle_t spi;
 uint32_t* strips[STRIPS];
 spi_transaction_t transfers[STRIPS];
+
+// The display waits inside a frame when a strip isn't ready as the one before it has been sent.
+std::atomic<uint32_t> sent{0}, sent_at{0};
+void count_sent(spi_transaction_t*) { sent_at = micros(), sent++; }
+void look_for_gap(uint32_t queued) {
+  if (sent != queued) return;
+  const uint32_t us = micros() - sent_at;
+  gaps++;
+  if (us > longest_gap_us) longest_gap_us = us;
+}
 
 void set_dc(spi_transaction_t* t) { gpio_set_level(gpio_num_t(pin::DISPLAY_DC), t->user != nullptr); }
 
@@ -134,7 +145,7 @@ void send_frames(void*) {
     for (int s = 0; s < H / STRIP_ROWS; s++) {
       fill_strip(s, strip);
       row_done((s + 1) * STRIP_ROWS);
-      if (s % 10 == 9) delay(10);
+      if (s % 20 == 19) delay(10);
     }
   }
 #else
@@ -142,11 +153,13 @@ void send_frames(void*) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     frame_header();
     int flying = 0;
+    sent = 0;
     spi_transaction_t* done;
     for (int s = 0; s < H / STRIP_ROWS; s++) {
       if (flying == STRIPS) spi_device_get_trans_result(spi, &done, portMAX_DELAY), flying--;
       fill_strip(s, strips[s % STRIPS]);
       row_done((s + 1) * STRIP_ROWS);
+      if (s) look_for_gap(uint32_t(s));
       spi_device_queue_trans(spi, &transfers[s % STRIPS], portMAX_DELAY), flying++;
     }
     while (flying--) spi_device_get_trans_result(spi, &done, portMAX_DELAY);
@@ -187,6 +200,7 @@ bool display_begin(const PanelMode& m) {
   device.queue_size = STRIPS;
   device.flags = SPI_DEVICE_HALFDUPLEX | SPI_DEVICE_NO_DUMMY;
   device.pre_cb = set_dc;
+  device.post_cb = count_sent;
   if (spi_bus_add_device(SPI2_HOST, &device, &spi) != ESP_OK) return false;
 
   // The board ties the panel's reset to the ESP32's, so this restarts it when only we restarted.
@@ -198,7 +212,8 @@ bool display_begin(const PanelMode& m) {
 #endif
   for (int i = 0; i < Overlay::COLORS; i++) over_colors[i] = __builtin_bswap16(Overlay::rgb565(i));
   drawer = xTaskGetCurrentTaskHandle();
-  return xTaskCreatePinnedToCore(send_frames, "display", 3072, nullptr, 10, &sender, 0) == pdPASS;
+  // Before lwIP, the events and the timers, which all share core 0: it takes a tenth of the time, but on time.
+  return xTaskCreatePinnedToCore(send_frames, "display", 3072, nullptr, 23, &sender, 0) == pdPASS;
 }
 
 void display_set_mode(const PanelMode& m) { mode = mode_bits(m); }
@@ -218,6 +233,7 @@ void display_wait_row(int y) {
 
 uint32_t display_waited_us() { return waited_us; }
 uint32_t display_slowest_strip_us() { return slowest_us.exchange(0); }
+uint32_t display_gaps(uint32_t& longest_us) { return longest_us = longest_gap_us.exchange(0), gaps.exchange(0); }
 
 void display_send(const uint8_t* pixels, const Palette& palette, const Overlay& overlay) {
   display_wait_row(H - 1);

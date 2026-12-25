@@ -18,6 +18,9 @@ void display_set_light(int percent);
 // How long core 0 took to make its slowest strip of 8 rows since the last call. Sending one takes
 // 1024 us, and making one must take less.
 uint32_t display_slowest_strip_us();
+// How often the display had to wait for a strip inside a frame since the last call, and how long at
+// worst. Three strips lie ready, so one may be up to 3 ms late before that happens.
+uint32_t display_gaps(uint32_t& longest_us);
 
 // Starts to send the canvas with this palette and what lies over it, which it copies. Waits until the previous frame no
 // longer needs the canvas. Call it and display_wait_row() from one task only.

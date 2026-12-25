@@ -189,12 +189,20 @@ struct Device final : ConsoleDevice {
     out.line("fps %u.%u", unsigned(speed.fps10 / 10), unsigned(speed.fps10 % 10));
     out.line("draw_ms %u.%u worst %u.%u", unsigned(speed.draw_us / 1000), unsigned(speed.draw_us / 100 % 10),
              unsigned(speed.worst_us / 1000), unsigned(speed.worst_us / 100 % 10));
-    out.line("strip_us worst %u of 1024", unsigned(display_slowest_strip_us()));
+    out.line("strip_us worst %u of 512", unsigned(display_slowest_strip_us()));
+    uint32_t gap_us = 0;
+    const uint32_t gaps = display_gaps(gap_us);
+    out.line("gap_us worst %u, %u times", unsigned(gap_us), unsigned(gaps));
     out.line("heap_free %u", unsigned(esp_get_free_heap_size()));
     out.line("heap_block %u", unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
     out.line("heap_least %u", unsigned(esp_get_minimum_free_heap_size()));
     out.line("stack_free %u", unsigned(uxTaskGetStackHighWaterMark(drawing_task)));
     out.line("net_stack_free %u", net_stack_free());
+    char line[160];
+    int n = 0;
+    for (const char* task : {"console", "input", "display", "esp_timer", "sys_evt", "tiT", "ipc0", "ipc1", "wifi"})
+      if (TaskHandle_t t = xTaskGetHandle(task)) n += snprintf(line + n, sizeof line - size_t(n), " %s %u", task, unsigned(uxTaskGetStackHighWaterMark(t)));
+    out.line("stacks_free%s", line);
     out.line("reset %s", reset_reason());
     out.line("uptime_s %u", unsigned(millis() / 1000));
     out.line("boot_ms %u", unsigned(boot_ms));
@@ -323,6 +331,16 @@ void answer_console(void*) {
 // Drawing takes less than 3 KB of the usual 8, and the WiFi needs every byte: see stack_free in `info`.
 SET_LOOP_TASK_STACK_SIZE(6 * 1024);
 
+// Arduino's build gives the timers' task 8.5 KB for callbacks of its users. We have none, and the
+// WiFi's get along with ESP-IDF's usual 3.5 KB. The linker sends the framework's calls here: see
+// build_flags in platformio.ini, and `stacks_free` in `info`.
+extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t, const char*, uint32_t, void*, UBaseType_t, TaskHandle_t*, BaseType_t);
+extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t run, const char* name, uint32_t stack, void* argument, UBaseType_t priority,
+                                                     TaskHandle_t* task, BaseType_t core) {
+  if (!strcmp(name, "esp_timer")) stack = 4096;
+  return __real_xTaskCreatePinnedToCore(run, name, stack, argument, priority, task, core);
+}
+
 void setup() {
   // The two large blocks first, while memory is in one piece.
   auto* pixels = static_cast<uint8_t*>(heap_caps_calloc(1, size_t(W) * H, MALLOC_CAP_8BIT));
@@ -352,8 +370,8 @@ void setup() {
   arena = &the_arena, runner = &the_runner;
 
   net_begin();
-  xTaskCreatePinnedToCore(watch_input, "input", 4096, nullptr, 3, nullptr, 0);
-  xTaskCreatePinnedToCore(answer_console, "console", 6144, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(watch_input, "input", 3072, nullptr, 3, nullptr, 0);
+  xTaskCreatePinnedToCore(answer_console, "console", 5120, nullptr, 2, nullptr, 0);
 }
 
 void loop() {

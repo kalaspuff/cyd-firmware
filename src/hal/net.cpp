@@ -8,6 +8,7 @@
 #include <esp_random.h>
 #include <lwip/dns.h>
 #include <lwip/sockets.h>
+#include <lwip/sys.h>
 #include <lwip/tcpip.h>
 #include <mbedtls/error.h>
 #include <mbedtls/platform.h>
@@ -22,6 +23,13 @@
 #include "net/http.h"
 #include "net/ntp.h"
 #include "net/updater.h"
+
+bool IRAM_ATTR may_allocate(size_t bytes) {
+  return bytes < 256 || xPortInIsrContext() || heap_caps_get_free_size(MALLOC_CAP_8BIT) >= bytes + PACKET_FLOOR;
+}
+// The linker sends all of lwIP's allocations here: see build_flags in platformio.ini.
+extern "C" void* __real_mem_malloc(size_t bytes);
+extern "C" void* __wrap_mem_malloc(size_t bytes) { return may_allocate(bytes) ? __real_mem_malloc(bytes) : nullptr; }
 
 namespace {
 
@@ -192,6 +200,30 @@ struct Device final : net::Link {
     monitored = false;
   }
   uint32_t free_memory() override { return heap_caps_get_free_size(MALLOC_CAP_8BIT); }
+  uint32_t largest_block() override { return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT); }
+
+  // The blocks are a list. The largest come first, so what is left is in pieces, as in real life.
+  struct Held {
+    Held* next;
+  }* held = nullptr;
+  void hold(uint32_t bytes) override {
+    const uint32_t free = free_memory();
+    bytes = min(bytes, free > PACKET_FLOOR ? free - PACKET_FLOOR : 0);  // as nobody else could take more
+    while (bytes >= sizeof(Held)) {
+      const uint32_t n = min(bytes, largest_block());
+      auto* block = n >= sizeof(Held) ? static_cast<Held*>(heap_caps_malloc(n, MALLOC_CAP_8BIT)) : nullptr;
+      if (!block) return;
+      *block = {held};
+      held = block, bytes -= n;
+    }
+  }
+  void let_go() override {
+    while (held) {
+      Held* next = held->next;
+      heap_caps_free(held);
+      held = next;
+    }
+  }
   uint32_t least_memory() override { return least; }
 
   const char* ask(const char* server, const uint8_t* request, uint8_t* reply, size_t& size, uint32_t timeout_ms) override {
@@ -327,6 +359,7 @@ struct Device final : net::Link {
 net::Updater* updater = nullptr;
 
 void run(void*) {
+  sys_thread_sem_get();  // lwIP makes it with a task's first socket, and asserts that there is memory
   for (;; delay(200)) updater->step();
 }
 
@@ -337,6 +370,8 @@ void net_begin() {
   static net::Updater the_updater(device, settings_load_network());
   updater = &the_updater;
   updater->begin();
+  // Early, so that what stays for good doesn't lie in the middle of the largest block.
+  if (const char* why = radio_begin()) Serial.printf("net: %s\n", why);
   // Below all others on core 0, so that TLS takes only the time that the display leaves.
   if (xTaskCreatePinnedToCore(run, "net", 6656, nullptr, 1, &task, 0) == pdPASS) net::set_looking(true);
 }
