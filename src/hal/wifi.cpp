@@ -93,7 +93,7 @@ esp_err_t start() {
   // The download is 13 KB, so this takes the least memory that works rather than the most speed.
   wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
   config.static_rx_buf_num = 4;
-  config.dynamic_rx_buf_num = 8;
+  config.dynamic_rx_buf_num = 6;  // of 1.7 KB, whatever a crowd sends: a TCP window is four of them
   config.dynamic_tx_buf_num = 8;
   config.mgmt_sbuf_num = 8;
   config.ampdu_rx_enable = config.ampdu_tx_enable = config.amsdu_tx_enable = 0;

@@ -53,7 +53,7 @@ Includes start at `src`: `#include "core/effect.h"`. `make` picks up new `.cpp` 
 ## Transitions and texts
 
 - The runner puts an `Overlay` (`src/core/overlay.h`) over the effect: a mask between two effects, or a text. It is painted row by row where the strips are made, on core 0, and never into the canvas. So the old effect moves on while it is covered, the new one starts while everything is covered and moves as it appears, and a text leaves the effect as it was.
-- `strip_us` in the console's `info` says how long the slowest strip took, mask included. It must stay well below the 1024 us that sending one takes.
+- `strip_us` in the console's `info` says how long the slowest strip took, mask included. It must stay well below the 512 us that sending one takes. `gap_us` says how long, and how often, the display waited inside a frame because no strip was ready.
 - To add a mask, give it a kind, a name and a function in `overlay.cpp`. To add a text, add it to `TEXTS` in `runner.cpp`.
 - This hangs in a crowd: light and dark must never change more than three times in any second. `tests/test_flicker.cpp` measures the whole loop, every pair of effects that can follow each other, and masks and texts over black and white.
 
@@ -71,10 +71,13 @@ The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target
 
 ## WiFi
 
-- A client only: no access point, no open port, no mDNS, no update of the firmware. It's on for some seconds after power-on and every 30 minutes, sooner after a failure or while someone looks at a clock that isn't certain. `wifi` in the console says how the last try went, and why it failed; `wifi try` tries now; `wifi set <ssid> [password]` adds a second network for tests.
+- A client only: no access point, no open port, no mDNS, no update of the firmware. It's on for some seconds after power-on and every 30 minutes, sooner after a failure or while someone looks at a clock that isn't certain. `wifi` in the console says how the last try went, and why it failed; `wifi try` tries now, and `wifi try <bytes> [start|join|download [unchecked]]` does it with that much memory held back; `wifi set <ssid> [password]` adds a second network for tests.
 - Whatever arrives is hostile. Two of four NTP servers must agree, in December 2026, and a jump has to be confirmed. The `Date` that comes over HTTPS overrules them. The prebuilt mbedTLS doesn't check the dates of certificates (`MBEDTLS_HAVE_TIME_DATE` is off): `Updater::download` does.
 - A download goes into the slot of the `schedule` partition that isn't in use, and counts only if `Schedule::open()` takes the whole file. At boot the newest of both slots and the built-in one wins, so a cut-off write does no harm.
 - TLS needs more memory than is left beside WiFi. So the runner lends it the canvas (`Runner::lend`) for the 2 to 3 seconds of a download: texts that need no canvas follow each other meanwhile. A tap ends the download at once.
+- The driver runs on core 1, beside the effects: its task comes before all others and blocks interrupts, which on core 0 delayed the strips.
+- Running out of memory must end in a reason, never in a restart. `Updater` checks before the radio, the join and the download that there is enough. After that WiFi and lwIP drop packets rather than take the last 4 KB (`PACKET_FLOOR` in `src/hal/radio.h`), because lwIP restarts the ESP32 when it can't have even 16 bytes. Some of ESP-IDF's convenience functions abort when they fail, such as `esp_netif_create_default_wifi_sta()`: call what is inside them instead.
+- `radio_begin()` takes 13 KB for lwIP, the event loop and the one network interface at boot, and keeps them: lwIP can't be stopped, and loses 40 bytes with each interface that goes. A try gives back all it takes.
 - `tests/test_net.cpp` plays a network that is slow, absent, strange or hostile. The real TLS runs in QEMU: `-nic user,model=open_eth` gives `pio run -e qemu` a network, and `wifi try` starts.
 
 ## The device
@@ -83,7 +86,7 @@ The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target
 - BOOT: a short press plays the next effect, a long one turns the picture upside down.
 - Taps: `TapDetector` in `src/core/input.h`, tuned by hand on the real board. `tests/touch_recording.h` has the taps it must catch. When touch misbehaves, `tools/cyd.py touch 20` shows each tap live, and touches that didn't count.
 - `src/core/console.h` describes the console and how pictures travel. `bench` times every effect: look there when one is slow.
-- The canvas and the arena are allocated first thing in `setup()`. About 60 KB of heap is left, and the WiFi takes most of it while it's on: `wifi` says how much was left at the worst moment of the last try.
+- The canvas and the arena are allocated first thing in `setup()`. About 63 KB of heap is left, and the WiFi takes most of it while it's on: `wifi` says how much was left at the worst moment of the last try, which should stay above 10 KB. `stacks_free` in `info` says what each task's stack never used.
 - An SD card may sit in the slot. It isn't ours: never drive its pins (5, 18, 19, 23).
 - `partitions.csv` keeps 512 KB for downloaded schedules (`schedule`, data, subtype 0x40).
 - `pio run -e qemu` builds without the display's SPI, whose interrupt Espressif's QEMU lacks: boot, console, clock, storage, drawing and the network (over Ethernet) work there.

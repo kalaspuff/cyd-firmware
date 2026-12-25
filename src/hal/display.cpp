@@ -12,10 +12,10 @@
 
 namespace {
 
-constexpr int STRIP_ROWS = 8, STRIP_BYTES = W * STRIP_ROWS * 2;
+constexpr int STRIP_ROWS = 4, STRIP_BYTES = W * STRIP_ROWS * 2;
 // The canvas is free for the next frame this many strips before the last one is sent. Each one
-// more saves an effect that doesn't race the beam 1 ms, and costs 5 KB that WiFi needs too.
-constexpr int STRIPS = 4;
+// more saves an effect that doesn't race the beam 0.5 ms, and costs 2.5 KB that WiFi needs too.
+constexpr int STRIPS = 5;
 
 const uint8_t* canvas = nullptr;
 uint16_t colors[256];          // in the byte order of the display
@@ -145,7 +145,7 @@ void send_frames(void*) {
     for (int s = 0; s < H / STRIP_ROWS; s++) {
       fill_strip(s, strip);
       row_done((s + 1) * STRIP_ROWS);
-      if (s % 10 == 9) delay(10);
+      if (s % 20 == 19) delay(10);
     }
   }
 #else
