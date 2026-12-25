@@ -6,7 +6,7 @@
 
 namespace {
 
-constexpr int PRESSURE = 400;  // more is a finger, less is noise
+constexpr int NOBODY = 100;  // with less, the position means nothing and isn't read
 
 void clock_bit() {
   digitalWrite(pin::TOUCH_CLK, HIGH);
@@ -34,7 +34,7 @@ int ask(uint8_t command) {
 
 int pressure() {
   const int z1 = ask(0xB0), z2 = ask(0xC0);
-  return z1 < 8 ? 0 : z1 + 4095 - z2;  // all zeros is a chip that doesn't answer
+  return touch_pressure(z1, z2);
 }
 
 int position(uint8_t command) {
@@ -53,15 +53,16 @@ void touch_begin() {
   pinMode(pin::TOUCH_MISO, INPUT);
 }
 
-bool touch_read(int& raw_x, int& raw_y) {
+TouchSample touch_read() {
   digitalWrite(pin::TOUCH_CLK, LOW);
   digitalWrite(pin::TOUCH_CS, LOW);
-  bool down = pressure() >= PRESSURE;
-  if (down) {
-    raw_x = position(0x90);
-    raw_y = position(0xD0);
-    down = pressure() >= PRESSURE;  // the finger may have left in between
+  TouchSample s = {pressure(), 0, 0};
+  if (s.pressure >= NOBODY) {
+    s.x = position(0x90);
+    s.y = position(0xD0);
+    // The finger may have left in between, or be about to land.
+    s.pressure = min(s.pressure, pressure());
   }
   digitalWrite(pin::TOUCH_CS, HIGH);
-  return down;
+  return s;
 }

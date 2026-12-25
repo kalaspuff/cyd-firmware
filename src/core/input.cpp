@@ -21,24 +21,36 @@ void TouchCalibration::to_screen(int raw_x, int raw_y, bool flipped, int& x, int
   if (flipped) x = W - 1 - x, y = H - 1 - y;
 }
 
-bool TapDetector::sample(bool down, int x, int y) {
-  if (held_) {  // wait for the finger to go
-    count_ = down ? 0 : count_ + 1;
-    if (count_ >= UP) held_ = false, count_ = 0;
+bool TapDetector::sample(const TouchSample& s, uint32_t now_ms) {
+  ended = false;
+  // A panel that nobody touches reads a position at the very end of its range.
+  const bool nowhere = s.x <= 0 || s.x >= 4095 || s.y <= 0 || s.y >= 4095;
+  if (nowhere || s.pressure < (touched_ && contact.counted ? PRESS : NOTICE)) {
+    good_ = false;
+    if (touched_ && ++up_ >= UP) touched_ = false, ended = true;
     return false;
   }
-  if (!down) {
-    count_ = 0;
-    return false;
+
+  if (!touched_) {
+    touched_ = true, good_ = false, began_ms_ = now_ms;
+    contact = {};
   }
-  if (count_ && (distance(x, last_x_) > STEADY || distance(y, last_y_) > STEADY)) count_ = 0;
-  if (!count_) sum_x_ = sum_y_ = 0;
-  last_x_ = x, last_y_ = y;
-  sum_x_ += x, sum_y_ += y;
-  if (++count_ < DOWN) return false;
-  raw_x = sum_x_ / DOWN, raw_y = sum_y_ / DOWN;
-  held_ = true, count_ = 0;
-  return true;
+  up_ = 0;
+  contact.samples++;
+  contact.ms = now_ms - began_ms_;
+  const bool firmest = s.pressure > contact.pressure;
+  if (firmest) contact.pressure = s.pressure;
+  if (contact.counted) return false;
+  if (firmest) contact.x = s.x, contact.y = s.y;
+
+  const bool good = s.pressure >= PRESS;
+  if (good && good_ && distance(s.x, last_x_) <= STEADY && distance(s.y, last_y_) <= STEADY) {
+    contact.counted = true;
+    contact.x = (s.x + last_x_) / 2, contact.y = (s.y + last_y_) / 2;
+    return true;
+  }
+  good_ = good, last_x_ = s.x, last_y_ = s.y;
+  return false;
 }
 
 Press ButtonDetector::sample(bool down, uint32_t now_ms) {
