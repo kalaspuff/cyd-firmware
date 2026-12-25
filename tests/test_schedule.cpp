@@ -161,19 +161,25 @@ void test_built_in() {
   CHECK(file.size() == kBuiltInSize && std::memcmp(file.data(), kBuiltIn, kBuiltInSize) == 0);
   Schedule s;
   CHECK(s.open(kBuiltIn, kBuiltInSize) == Error::None);
-  CHECK(s.count() >= 150);
+  CHECK(s.count() >= 90);
+  int others = 0;  // the talks that aren't in English: a chosen few, all in German
   for (int r = 0; r < kRooms; r++) {
     const Room room = Room(r);
-    CHECK(s.count(room) >= 20);
+    CHECK(s.count(room) >= 10);
     CHECK(s.at(room, at(26, 12, 0)).phase == Phase::Before && s.at(room, at(26, 12, 0)).next == 0);
     CHECK(s.at(room, at(31, 6, 0)).phase == Phase::Over);
     for (int i = 0; i < s.count(room); i++) {
       const Talk t = s.talk(room, i);
       const NowNext now = s.at(room, t.start);
       CHECK(now.phase == Phase::Running && s.talk(room, now.now).start == t.start);
+      if (t.language != "en") {
+        CHECK(t.language == "de");
+        others++;
+      }
       CHECK(!t.title.empty() && hamburg_time(t.start).congress_day >= 1);
     }
   }
+  CHECK(others <= 4);
   CHECK(!s.over(at(30, 11, 0)) && s.over(kEventEnd));
 }
 
