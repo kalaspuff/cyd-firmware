@@ -7,6 +7,9 @@
 //     for (int i = a.next; i >= 0 && i < s.count(schedule::Room::Fork); i++) list(s.talk(...));
 //   }
 //
+// The file holds the talks in English and a few chosen others (LANGUAGE and ALSO in
+// tools/schedule/build.py). So a hall without a talk here isn't necessarily empty.
+//
 // Nothing is copied or allocated: the bytes must stay in place and unchanged for as long as the
 // Schedule and the texts it returned are used. open() treats them as hostile, and checks
 // everything, so the queries can't fail afterwards. They may lie at any alignment.
@@ -57,7 +60,7 @@ struct Talk {
 enum class Phase : uint8_t {
   Before,   // the room's first talk is yet to start (also when it has no talks at all: next is -1)
   Running,  // a talk is running
-  Gap,      // a break or a night: none is running, but there is a next one
+  Gap,      // none of the file's talks is running, but there is a next one
   Over,     // the last talk has ended: "that's it, see you next year"
 };
 

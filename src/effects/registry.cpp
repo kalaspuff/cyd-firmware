@@ -5,7 +5,10 @@
 #define ALL_EFFECTS(X) \
   X(solids) \
   X(plasma) \
+  X(tunnel) \
   X(blobs) \
+  X(scroller) \
+  X(rotozoom) \
   X(fire) \
   X(rings)
 
