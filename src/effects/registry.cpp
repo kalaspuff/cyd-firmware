@@ -29,7 +29,9 @@
   X(corner) \
   X(balls) \
   X(blocks) \
-  X(knot)
+  X(knot) \
+  X(twister) \
+  X(life)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
