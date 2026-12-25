@@ -23,7 +23,8 @@
   X(kefrens) \
   X(water) \
   X(warp) \
-  X(citizen3d)
+  X(citizen3d) \
+  X(btx)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
