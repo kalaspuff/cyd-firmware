@@ -10,7 +10,7 @@ CXXFLAGS := -std=c++17 -Isrc -Wall -Wextra -Wshadow -Wdouble-promotion -Werror -
 SIM_FLAGS := $(CXXFLAGS) -O2
 TEST_FLAGS := $(CXXFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 
-PORTABLE := $(wildcard $(addprefix src/,$(addsuffix /*.cpp,core effects ui schedule assets)))
+PORTABLE := $(wildcard $(addprefix src/,$(addsuffix /*.cpp,core effects ui schedule assets))) sim/clock.cpp
 PORTABLE_OBJS := $(patsubst %.cpp,build/fast/%.o,$(PORTABLE))
 SIM_OBJS := $(PORTABLE_OBJS) build/fast/sim/main.o build/fast/sim/png.o
 FAKE_OBJS := $(PORTABLE_OBJS) build/fast/sim/fake_device.o

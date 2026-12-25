@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "clock.h"
 #include "core/runner.h"
 #include "png.h"
 
@@ -190,20 +191,20 @@ int main(int argc, char** argv) {
     return sheet.placed < count && n - first >= (count > 1 ? (last - first) * sheet.placed / (count - 1) : 0);
   };
 
+  sim_clock_set(now * 1000, trust);
   size_t next_tap = 0;
   double busy_us = 0, worst_us = 0;
   long drawn = 0, written = 0;
   const char* playing = "";
   for (long n = 0; n <= last; n++) {
     const uint32_t t = uint32_t(n * 1000 / fps);
+    sim_clock(t);
     while (next_tap < taps.size() && taps[next_tap].t_ms <= t) {
       runner.tap(taps[next_tap].x, taps[next_tap].y);
       next_tap++;
     }
     const auto before = std::chrono::steady_clock::now();
-    WallTime wall;
-    if (trust != TimeTrust::None) wall = {now + t / 1000, trust};
-    const Palette& pal = runner.frame(t, wall);
+    const Palette& pal = runner.frame(t, clock_now());
     const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - before).count();
     busy_us += us, worst_us = std::max(worst_us, us), drawn++;
     if (arena.overflowed) die(std::string(runner.playing()) + " asked for more than the arena's 40 KB");

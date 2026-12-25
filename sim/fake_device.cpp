@@ -12,6 +12,7 @@
 #include <cstring>
 #include <vector>
 
+#include "clock.h"
 #include "core/console.h"
 #include "core/runner.h"
 
@@ -34,8 +35,6 @@ struct Fake final : ConsoleDevice {
   Runner runner{Canvas{pixels}, arena, 1};
   const Palette* shown = nullptr;
   bool frozen = false;
-  int64_t clock_offset = 0;
-  WallTime set{};
   int taps = 0, flips = 0, last_x = -1, last_y = -1;
   uint32_t bad = 0;
 
@@ -77,17 +76,13 @@ struct Fake final : ConsoleDevice {
   void tap(int x, int y) override { taps++, last_x = x, last_y = y, runner.tap(x, y); }
   void next() override { runner.next(); }
   void play(const char* name) override { runner.play(name); }
-  WallTime time() override {
-    WallTime t = set;
-    if (t.trust != TimeTrust::None) t.unix_s = clock_offset + int64_t(micros() / 1000000);
-    return t;
-  }
-  void set_time(int64_t unix_s) override { clock_offset = unix_s - int64_t(micros() / 1000000), set.trust = TimeTrust::Certain; }
+  WallTime time() override { return clock_now(); }
+  void set_time(int64_t unix_s) override { clock_set(unix_s * 1000); }
   void flip() override { flips++; }
   void reboot() override {
     static const char BOOT[] = "\r\nets Jul 29 2019 12:21:46\r\n\r\nrst:0xc (SW_CPU_RESET)\r\n";
     write(BOOT, sizeof BOOT - 1);
-    taps = flips = 0, set = {};
+    taps = flips = 0, sim_clock_set(0, TimeTrust::None);
     runner.restart();
   }
   bool freeze(const uint8_t*& canvas, const Palette*& palette) override {
@@ -144,6 +139,7 @@ int main(int argc, char** argv) {
   uint64_t next_frame = 0, next_log = 0;
   for (;;) {
     const uint32_t now = uint32_t((micros() - boot) / 1000);
+    sim_clock(now);
     pollfd p{fd, POLLIN, 0};
     if (poll(&p, 1, 5) > 0 && (p.revents & POLLIN)) {
       uint8_t buffer[256];
