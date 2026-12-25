@@ -173,6 +173,7 @@ struct Terminal final : ConsoleDevice {
   void tap(int, int) override {}
   void next(int) override {}
   bool flash(const char*) override { return true; }
+  void alert(int) override {}
   void play(const char*) override {}
   WallTime time() override { return {}; }
   void set_time(int64_t) override {}

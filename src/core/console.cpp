@@ -18,6 +18,7 @@ const char HELP[] =
     "fx <name|next>       play that effect\n"
     "next [transition]    play the next effect: iris, blinds, wipe, tiles, dissolve, cube, flash\n"
     "flash [text]         show a text now\n"
+    "alert [minutes]      announce the next talks now, as if they started in 10 minutes\n"
     "tap <x> <y>          as if someone tapped there\n"
     "time [unix seconds]  show or set the clock\n"
     "flip                 turn the picture upside down, or back\n"
@@ -183,6 +184,10 @@ void Console::execute(char* text) {
     else error = "next [iris|blinds|wipe|tiles|dissolve|cube|flash]";
   } else if (is("flash")) {
     if (!device_.flash(*args ? args : nullptr)) error = "that text is too long";
+  } else if (is("alert")) {
+    long long minutes = 10;
+    if (!*args || (number(rest, 1, 99, minutes) && !*rest)) device_.alert(int(minutes));
+    else error = "alert [1-99 minutes]";
   } else if (is("time")) {
     // Times before 2026 or after 2099 are mistakes, such as milliseconds.
     if (number(rest, 1767225600, 4102444800, a) && !*rest) device_.set_time(a);

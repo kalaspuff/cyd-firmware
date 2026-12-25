@@ -47,24 +47,25 @@ uint16_t slam(uint32_t t) { return t < 90 ? 500 : 256; }
 
 const char* Runner::playing() const {
   if (phase_ == Phase::Screen) return "screen";
-  return count_ ? effects_[index_]->name() : "none";
+  return count_ ? effect().name() : "none";
 }
 
 bool Runner::races_beam() const {
   // What starts an effect or opens a screen may write anywhere.
-  return count_ && phase_ == Phase::Play && !open_screen_ && !switches() && effects_[index_]->races_beam();
+  return count_ && phase_ == Phase::Play && !open_screen_ && !switches() && effect().races_beam();
 }
 
 void Runner::tap(int x, int y) {
   if (deaf_ms_) return;  // the second half of a double tap
-  if (phase_ == Phase::Screen) screen_->tap(x, y);
-  else if (screen_) open_screen_ = true;
+  if (phase_ == Phase::Screen) return screen_->tap(x, y);
+  if (phase_ == Phase::Play && index_ == ALERT) alert_->tapped(x, y);
+  if (screen_) open_screen_ = true;
   else next();
 }
 
 void Runner::next(int kind) {
   if (!count_) return;
-  if (target_ < 0) target_ = (index_ + 1) % count_;
+  if (target_ < 0) target_ = following();
   if (kind) asked_kind_ = kind;
 }
 
@@ -90,24 +91,26 @@ bool Runner::flash(const char* text) {
 void Runner::restart() {
   if (lent()) return;  // it will be, with the next effect
   end();
+  if (index_ == ALERT) index_ = following();
   phase_ = Phase::Boot, target_ = -1, asked_kind_ = 0, calm_ms_ = deaf_ms_ = 0;
   open_screen_ = asked_text_ = false;
 }
 
 void Runner::start(int index, uint32_t now_ms) {
   index_ = index;
+  if (index != ALERT) looped_ = index;
   phase_ = Phase::Play;
   phase_start_ = now_ms;
   target_ = -1, asked_kind_ = 0;
   still_ = false;
   if (covered_) canvas_.fill(color::Dark);
   covered_ = false;
-  const uint32_t length = effects_[index_]->duration_ms();
-  text_at_ = length >= 10000 && !rng_.below(3) ? length / 100 * uint32_t(rng_.range(35, 65)) : 0;
+  const uint32_t length = effect().duration_ms();
+  text_at_ = index != ALERT && length >= 10000 && !rng_.below(3) ? length / 100 * uint32_t(rng_.range(35, 65)) : 0;
   arena_.reset();
   pal_.reset();
   FrameCtx ctx{0, 0, rng_, arena_};
-  effects_[index_]->start(ctx, canvas_, pal_);
+  effect().start(ctx, canvas_, pal_);
 }
 
 // --- What covers the picture --------------------------------------------------------------------
@@ -165,7 +168,7 @@ void Runner::begin_text() {
 
 // A text that covers the canvas at once, while someone else has it: the first one, or the next.
 void Runner::begin_cover() {
-  if (target_ < 0) target_ = (index_ + 1) % count_;
+  if (target_ < 0) target_ = following();
   begin_text();
   style_ = Style::Slam, cover_ms_ = 0, full_ms_ = 1200, uncover_ms_ = 300;
   covered_ = true;
@@ -173,7 +176,16 @@ void Runner::begin_cover() {
 
 // Begins what is due, if anything.
 void Runner::begin() {
-  if (lend_) {
+  const bool alert = index_ == ALERT, over = last_ms_ - phase_start_ >= effect().duration_ms();
+  if (target_ < 0) {
+    if (alert && !over) return;
+    if (due_ == Interruption::Due::Soon) return;
+    if (due_ == Interruption::Due::Now) target_ = ALERT;
+    else if (alert) target_ = following();
+  }
+  if (target_ == ALERT) {
+    begin_mask(Overlay::Blinds);  // the slats are flaps, too
+  } else if (lend_) {
     begin_cover();
     asked_text_ = false, asked_kind_ = 0;
   } else if (target_ >= 0) {
@@ -185,8 +197,8 @@ void Runner::begin() {
     begin_text();
   } else if (!hold_) {
     const uint32_t t = last_ms_ - phase_start_;
-    if (count_ > 1 && t >= effects_[index_]->duration_ms()) {
-      target_ = (index_ + 1) % count_;
+    if (count_ > 1 && over) {
+      target_ = following();
       // About every second time, and rarely the same thing twice in a row.
       text_was_cover_ = rng_.below(4) < (text_was_cover_ ? 1 : 3);
       if (text_was_cover_) begin_text();
@@ -287,6 +299,8 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
   last_ms_ = now_ms;
   deaf_ms_ -= passed < deaf_ms_ ? passed : deaf_ms_;
 
+  due_ = alert_ && count_ ? alert_->due(wall) : Interruption::Due::No;
+
   if (phase_ != Phase::Screen && open_screen_ && !lent()) {
     if (covered_) canvas_.fill(color::Dark);
     covered_ = false;
@@ -297,6 +311,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
     phase_ = Phase::Screen;
     phase_start_ = now_ms;
     target_ = -1, asked_kind_ = 0;
+    if (index_ == ALERT) index_ = looped_;  // its memory is the screen's now
     arena_.reset();
     pal_.set_fixed();
     FrameCtx ctx{0, 0, rng_, arena_};
@@ -309,7 +324,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
     const bool stay = screen_->frame(ctx, canvas_, pal_, wall);
     pal_.set_fixed();
     if (count_ && (!stay || target_ >= 0)) {
-      if (target_ < 0) target_ = (index_ + 1) % count_;
+      if (target_ < 0) target_ = due_ == Interruption::Due::Now ? ALERT : following();
       phase_ = Phase::Play;
       still_ = true;
       deaf_ms_ = DEAF_MS;
@@ -325,7 +340,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
   }
   const uint32_t t = now_ms - phase_start_;
   FrameCtx ctx{t, t < dt ? t : dt, rng_, arena_};
-  effects_[index_]->frame(ctx, canvas_, pal_);
+  effect().frame(ctx, canvas_, pal_);
   pal_.set_fixed();
   return pal_;
 }

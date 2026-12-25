@@ -15,6 +15,7 @@
 
 #include "check.h"
 #include "core/runner.h"
+#include "ui/alert.h"
 
 namespace {
 
@@ -190,6 +191,41 @@ void whole_loop(uint32_t seed) {
   }
 }
 
+// The talk alerts, between effects that are all black or all white: flaps by the hundred turn there, and
+// the minutes fill the screen. One talk, two, three, 5 minutes of some with 10 of others, the longest title, a flag.
+void alerts(int part) {
+  constexpr uint32_t DAY = 86400, HOUR = 3600, MINUTE = 60, FIRST = 1798326000;  // December 27th, midnight in Hamburg
+  constexpr uint32_t STARTS[] = {
+      FIRST + 11 * HOUR,                                FIRST + 11 * HOUR + 35 * MINUTE,
+      FIRST + 14 * HOUR + 20 * MINUTE,                  FIRST + DAY + 12 * HOUR + 50 * MINUTE,
+      FIRST + DAY + 15 * HOUR + 15 * MINUTE,            FIRST + 2 * DAY + 13 * HOUR + 25 * MINUTE,
+      FIRST + 2 * DAY + 14 * HOUR + 40 * MINUTE,        FIRST + 3 * DAY + 25 * MINUTE,
+  };
+  Solid black(color::Black), white(color::White);
+  Effect* const sets[][2] = {{&black, &black}, {&white, &white}};
+  int seen = 0, worst = 0;
+  for (size_t i = size_t(part); i < sizeof STARTS / sizeof STARTS[0]; i += 2) {
+    for (const uint32_t minutes : {10u, 5u}) {
+      for (const auto& set : sets) {
+        TalkAlert announcer;
+        Runner runner(Canvas{pixels.data()}, arena, uint32_t(i + 1), set, 2, nullptr, &announcer);
+        Watch watch(true);
+        bool on = false;
+        for (uint32_t t = 0; t < 26000; t += 30) {
+          const Palette& pal = runner.frame(t, {int64_t(STARTS[i] - minutes * MINUTE - 3 + t / 1000), TimeTrust::Certain});
+          const bool alert = !strcmp(runner.playing(), "alert");
+          seen += alert && !on, on = alert;
+          watch.look(runner, runner.canvas(), pal, t, "an alert");
+          if (check_failures) return;
+        }
+        worst = std::max(worst, watch.worst_cells);
+      }
+    }
+  }
+  printf("flicker: %d alerts, at worst %d of %d cells too often\n", seen, worst, CELLS);
+  CHECK(seen == 16);
+}
+
 // The meter itself: four changes in a second are too many, and three aren't.
 void meter() {
   auto over = [](uint32_t period) {
@@ -221,6 +257,8 @@ int main() {
   start(worst_effects);
   start(impatience);
   start(lending);
+  start([] { alerts(0); });
+  start([] { alerts(1); });
   start([] { whole_loop(1); });
   start([] { whole_loop(2); });
   int status;
