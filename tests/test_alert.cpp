@@ -144,6 +144,37 @@ void timing() {
     w.set(start + 7200 - 300);
     w.run(5);
     CHECK(w.came("inspect 5"));
+  }
+  {
+    // Someone sets the clock ahead by mistake, sees both alerts, and corrects it: they come again in time.
+    World w(start - 3000);
+    w.run(2);
+    for (int round = 0; round < 2; round++) {
+      w.set(start - 601);
+      w.run(16);
+      CHECK(w.came("distribute 10"));
+      w.set(start - 301);
+      w.run(16);
+      CHECK(w.came("distribute 5"));
+      w.set(start - 3000);
+      w.run(2);
+      CHECK(!w.alerts);
+    }
+    // One that came at its real time, before the mistake, doesn't come again.
+    w.set(start - 601);
+    w.run(16);
+    CHECK(w.came("distribute 10"));
+    w.set(start + 3600);
+    w.run(5);
+    w.set(start - 580);
+    w.run(200);
+    CHECK(!w.alerts);
+    w.set(start - 301);
+    w.run(4);
+    CHECK(w.came("distribute 5"));
+  }
+  {
+    World w(start - 3000);
     // Times that no schedule knows.
     for (const int64_t odd : {int64_t(-5), int64_t(0), int64_t(100), int64_t(UINT32_MAX), int64_t(UINT32_MAX) * 1000}) {
       sim_clock_set(odd * 1000, TimeTrust::Certain);
@@ -291,6 +322,25 @@ void company() {
     w.set(start - 301);
     w.run(6);
     CHECK(w.is("alert"));
+    w.runner.restart();
+    w.run(3);
+    CHECK(w.is("solid"));
+  }
+  for (const uint32_t moment : {1u, 3u, 8u, 13u, 14u}) {
+    // The bench takes the arena and the canvas, between two frames of whatever plays, or of the screen.
+    World w(start - 601);
+    w.run(2 + moment);
+    if (moment == 14) w.runner.tap(0, 0), w.run(1);
+    for (int effect = 0; effect < 3; effect++) {
+      w.runner.restart();
+      arena.reset();
+      memset(arena.alloc(ARENA_BYTES), 0xFF, ARENA_BYTES);
+      std::fill(pixels.begin(), pixels.end(), uint8_t(200));
+      w.runner.tap(0, 0);
+      w.t += 40;
+      sim_clock(w.t);
+      w.runner.frame(w.t, clock_now());  // the loop goes on until the next one
+    }
     w.runner.restart();
     w.run(3);
     CHECK(w.is("solid"));

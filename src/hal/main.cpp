@@ -75,6 +75,7 @@ uint32_t timed(Canvas& canvas, bool races, Draw draw) {
 void bench(int index, uint32_t ms) {
   bench_result = {};
   if (runner->lent()) return;  // the canvas isn't ours
+  runner->restart();           // whatever plays loses its memory
   Effect& effect = *EFFECTS[index];
   Canvas& canvas = runner->canvas();
   static Palette pal;

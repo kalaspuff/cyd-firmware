@@ -25,7 +25,7 @@ namespace {
 constexpr uint32_t OPENING = 2700, SUMMARY = 4300;
 constexpr uint32_t ONE_TALK = 12000;                 // the whole alert, with its opening
 constexpr uint32_t MOST = 20000, LEAST_PAGE = 2400;  // for several talks: all of it, and a page of a title
-constexpr uint32_t COUNT_STEP = 330;                 // while the minutes count down
+constexpr uint32_t COUNT_STEP = 330;                 // while the minutes turn from the last one
 constexpr uint32_t TURN = 2200;                      // from one text of a row that has two to the other
 constexpr uint32_t BLINK = 500;                      // of the lamp: twice that is a full cycle
 
@@ -312,21 +312,22 @@ void print(uint8_t* bits, int h, const Font& font, int x, int y, const TextLine&
   if (line.tail == TextLine::Ellipsis) put(ELLIPSIS);
 }
 
-// A text on one wide flap, in the larger font where all of it fits.
-void print_text(uint8_t* bits, int h, const char* text) {
+// A text on one wide flap. The larger font goes as long as all of it fits, or with `large` as long as
+// there's room for a line: what doesn't fit then ends in an ellipsis.
+void print_text(uint8_t* bits, int h, const char* text, bool large) {
   memset(bits, 0, size_t(h) * (W / 8));
-  constexpr int MARGIN = 4;
+  constexpr int LEFT = 1, WIDTH = W - LEFT - 3, BELOW = 4;  // BELOW: what hangs below the last line
   TextLine lines[8];
   const Font* font = &JERSEY_20;
-  int pitch = 25, most = std::max(1, h / pitch), n = wrap_text(*font, text, W - 2 * MARGIN, lines, most);
+  int pitch = 23, n = wrap_text(*font, text, WIDTH, lines, std::clamp((h + pitch - 20 - BELOW) / pitch, 1, 8));
   if (!n) return;
-  if (lines[n - 1].tail == TextLine::Ellipsis) {
-    font = &JERSEY_10, pitch = 13, most = std::min(8, h / pitch);
-    n = wrap_text(*font, text, W - 2 * MARGIN, lines, most);
+  if (h < 20 + BELOW || (!large && lines[n - 1].tail == TextLine::Ellipsis)) {
+    font = &JERSEY_10, pitch = 13;
+    n = wrap_text(*font, text, WIDTH, lines, std::clamp(h / pitch, 1, 8));
   }
   const int cap = font == &JERSEY_20 ? 20 : 10;
-  const int top = std::max(0, (h - 1 - (n - 1) * pitch - cap) / 2);
-  for (int i = 0; i < n; i++) print(bits, h, *font, MARGIN, top + i * pitch - (font->ascent - cap), lines[i]);
+  const int top = std::max(0, (h - (n - 1) * pitch - cap - (cap == 20 ? BELOW : 2)) / 2);
+  for (int i = 0; i < n; i++) print(bits, h, *font, LEFT, top + i * pitch - (font->ascent - cap), lines[i]);
 }
 
 }  // namespace
@@ -354,7 +355,7 @@ struct AlertBoard {
   const Citizen* citizen;
   uint32_t citizen_from;
   int look;  // how the citizen was painted
-  bool stripes;
+  const Citizen* company[2];  // beside the minutes, or nullptr
   uint32_t t;
 
   // A row whose flaps cover whatever is there, unless it is already like that.
@@ -362,7 +363,7 @@ struct AlertBoard {
     Row& r = row[i];
     if (r.on && r.flaps == f && r.y == y && r.count == count && r.zoom == zoom && !r.bits) return r;
     r = {};
-    r.flaps = f, r.x = int16_t((W - count * w) / 2), r.y = int16_t(y), r.w = int16_t(w), r.h = int16_t(h);
+    r.flaps = f, r.y = int16_t(y), r.w = int16_t(w), r.h = int16_t(h);
     r.count = uint8_t(count), r.zoom = uint8_t(zoom), r.gap = zoom > 4 ? 4 : 1, r.below = uint8_t(below);
     r.on = true;
     for (int k = 0; k < count; k++) f[k] = {BLANK, BLANK, Plain, Plain, 0, 255, true, true, 0};
@@ -398,18 +399,33 @@ struct AlertBoard {
     send(r, i, code, style, delay + uint32_t(about + chance(i, r.y, 90)), 3 + chance(i, r.y + 1, 4));
   }
 
+  // "TALKS IN 10 MINUTES", on three lines. What it's about is there from the first moment on, before
+  // the flaps below come to rest.
   void open() {
     const Announced& a = talk[0];
     const bool urgent = a.urgent(), two = a.minutes > 9;
-    stripes = urgent;
-    Row& big = set_row(0, flaps, 0, two ? 2 : 1, 16, two ? W / 2 : urgent ? 208 : W, 184, 2);
+    company[0] = company[1] = nullptr, look = -1;
+    const uint8_t loud = urgent ? uint8_t(Urgent) : full(0);
+
+    Row& about = set_row(0, flaps, 0, 10, 4, 32, 52, 2);
+    about.period = 70;
+    const char* text = talks > 1 ? " TALKS IN " : " TALK IN  ";
+    for (int i = 0; i < 10; i++) send(about, i, uint8_t(text[i]), loud, 0, 1);
+
+    Row& big = set_row(1, flaps + 10, 54, two ? 2 : 1, 12, two ? W / 2 : urgent ? 120 : W, 132, 2);
     big.period = COUNT_STEP, big.countdown = true;
-    if (two) send(big, 0, uint16_t('0' + a.minutes / 10), full(0), 0, 1);
-    send(big, two ? 1 : 0, uint16_t('0' + a.minutes % 10), urgent ? uint8_t(Urgent) : full(two && talks > 1 ? 1 : 0), two ? 90 : 0, 3);
-    Row& word = set_row(1, flaps + 2, 186, 10, 4, 32, 54, 0);
+    if (urgent && !two) {
+      big.x = 102;
+      company[0] = of_hall(a.room).large;
+      company[1] = of_hall(talks > 1 && talk[1].room != a.room ? talk[1].room : Room((int(a.room) + 2) % schedule::kRooms)).large;
+    }
+    if (two) send(big, 0, uint16_t('0' + a.minutes / 10), loud, 0, 1);
+    send(big, two ? 1 : 0, uint16_t('0' + a.minutes % 10), two && !urgent && talks > 1 ? full(1) : loud, 0, 2);
+
+    Row& word = set_row(2, flaps + 12, 188, 10, 4, 32, 52, 0);
     word.period = 70;
-    write(word, 0, 10, a.minutes > 1 ? " MINUTES" : "  MINUTE", urgent ? uint8_t(Yellow) : letters(0), Plain, 200);
-    rows = 2;
+    write(word, 0, 10, a.minutes > 1 ? " MINUTES" : "  MINUTE", urgent ? loud : letters(0), urgent ? loud : uint8_t(Plain), 100);
+    rows = 3;
   }
 
   void page(const Scene& s) {
@@ -440,8 +456,8 @@ struct AlertBoard {
     place(info, 8, BLANK, style, 80);
     place(info, 9, a.urgent() ? LAMP : BLANK, style, 80);
     place(info, 10, BLANK, style, 80);
-    if (!s.page) turned = t, turns = 0;
-    status(info, a, style, turns & 1, 80);
+    snprintf(text, sizeof text, "IN %d MIN", a.minutes);
+    write(info, 11, 20, text, style, a.urgent() ? style : uint8_t(Plain), 80, true);
 
     // What: the lines of this page, and the speakers below the last ones.
     const Grid& g = grid(a.zoom);
@@ -465,23 +481,16 @@ struct AlertBoard {
       }
     }
     if (free) {
-      wide(r++, H - free * g.h, free * g.h, a.speakers, quiet, 560);
+      wide(r++, H - free * g.h, free * g.h, a.speakers, false, quiet, 560);
     }
     rows = r;
     for (; r < MOST_ROWS; r++) row[r].on = false;
   }
 
-  // "IN 5 MIN", and for the urgent ones "LAST CALL" by turns.
-  void status(Row& info, const Announced& a, uint8_t style, bool other, uint32_t delay) {
-    char text[24];
-    snprintf(text, sizeof text, "IN %d MIN", a.minutes);
-    write(info, 11, 20, other && a.urgent() ? "LAST CALL" : text, style, a.urgent() ? style : uint8_t(Plain), delay, true);
-  }
-
   // One wide flap with a text, at the end of the flaps.
-  void wide(int i, int y, int h, const char* text, uint8_t style, uint32_t delay) {
+  void wide(int i, int y, int h, const char* text, bool large, uint8_t style, uint32_t delay) {
     uint8_t* to = bits + y * (W / 8);
-    print_text(to, h, text);
+    print_text(to, h, text, large);
     Row& r = row[i];
     r = {};
     r.flaps = &flaps[FLAPS - 1 - i], r.y = int16_t(y), r.w = W, r.h = int16_t(h), r.count = 1, r.zoom = 1, r.period = 260, r.bits = to;
@@ -499,8 +508,8 @@ struct AlertBoard {
       const char* name = schedule::room_name(a.room);
       const int n = int(strlen(name));
       for (int k = 0; k < 11; k++) place(head, k, k < n ? capital(uint8_t(name[k])) : BLANK, k < n ? full(i) : letters(i), uint32_t(i) * 120);
-      wide(i * 2 + 1, i * h + 26, h - 28, a.title, Plain, 420 + uint32_t(i) * 160);
-      row[i * 2 + 1].below = 2;
+      wide(i * 2 + 1, i * h + 26, h - 27, a.title, true, Plain, 420 + uint32_t(i) * 160);
+      row[i * 2 + 1].below = 1;
     }
     rows = talks * 2;
     citizen = nullptr;
@@ -526,18 +535,21 @@ struct AlertBoard {
 
   // ---- A model citizen for each hall whose name leaves room, on the last two flaps beside it
 
-  static const Citizen* of_hall(Room room) {
+  struct Model {
+    const Citizen *small, *large;
+  };
+  static Model of_hall(Room room) {
     switch (room) {
-      case Room::Access: return &ADAM_48;
-      case Room::Fork: return &MONA_48;
-      case Room::Inspect: return &BARBARA_48;
-      case Room::Modify: return &BIP_48;
+      case Room::Access: return {&ADAM_48, &ADAM_96};
+      case Room::Fork: return {&MONA_48, &MONA_96};
+      case Room::Inspect: return {&BARBARA_48, &BARBARA_96};
+      case Room::Modify: return {&BIP_48, &BIP_96};
       case Room::Distribute: break;
     }
-    return nullptr;
+    return {nullptr, &LUCKY_CAT_96};  // its name leaves no room
   }
   void citizen_enters(Row& hall, Room room) {
-    const Citizen* c = of_hall(room);
+    const Citizen* c = of_hall(room).small;
     if (citizen == c) return;
     if (citizen)
       for (int i = 8; i < 10; i++) {  // the flaps turn it away
@@ -564,18 +576,28 @@ struct AlertBoard {
 
   // ---- Every frame
 
-  // Yellow and black beside the minutes, for the urgent ones. They move slowly, as a crowd is near.
-  void paint_stripes(Canvas& canvas) {
-    const Row& big = row[0];
-    canvas.row(big.y + big.h - 1);
-    const uint8_t yellow = color_of(Urgent, TOP);
-    const int moved = int(t * 26 / 1000);
-    for (int y = 0; y < big.h - big.gap; y++) {
-      uint8_t* px = canvas.px + y * W;
-      for (int x = 0; x < big.x - 4; x++) {
-        px[x] = (x + y - moved) & 32 ? yellow : uint8_t(color::Black);
-        px[W - 1 - x] = (x + y - moved) & 32 ? yellow : uint8_t(color::Black);
-      }
+  // Two citizens beside the minutes of the urgent ones, in the colors of the halls.
+  void paint_company(Canvas& canvas) {
+    const uint32_t cycle = t % 2600;
+    const int lid = cycle > 2460 ? 100 : 0, turn = t < 900 ? 0 : cycle / 650 == 1 ? 1 : cycle / 650 == 2 ? 2 : 0;
+    const int as = turn * 101 + lid;
+    if (as == look) return;
+    look = as;
+    const Row& big = row[1];
+    const int h = big.h - big.gap, w = big.x - 4;
+    canvas.row(big.y + big.h + big.below - 1);
+    uint8_t body[16];
+    for (int i = 0; i < 16; i++) body[i] = uint8_t(i);
+    body[CLEAR] = SKIP;
+    for (int i = 0; i < 2; i++) {
+      const int x = i ? W - w : 0;
+      body[color::Green] = hall_color(talk[i && talks > 1 ? 1 : 0].room);
+      canvas.rect(x, big.y, w, h / 2, color_of(Plain, TOP));
+      canvas.rect(x, big.y + h / 2, w, h - h / 2, color_of(Plain, BOTTOM));
+      const Citizen& c = *company[i];
+      // At the minutes, up at what it's about, and at whoever looks.
+      const int look_x = turn == 2 ? 0 : i ? -80 : 80, look_y = turn == 1 ? -90 : turn == 2 ? 0 : 10;
+      draw(canvas, c, x + (w - c.body.w) / 2, big.y + (h - c.body.h) / 2, look_x, look_y, lid, body);
     }
   }
 
@@ -595,8 +617,12 @@ struct AlertBoard {
         const int bottom = r.h - r.gap;
         canvas.rect(x, r.y + bottom, r.w, r.gap + r.below, color::Dark);
         canvas.rect(x + r.w - r.gap, r.y, r.gap, r.h, color::Dark);
-        if (!i && !stripes) canvas.rect(0, r.y, r.x, r.h + r.below, color::Dark);
-        if (i == r.count - 1 && !stripes) canvas.rect(x + r.w, r.y, W, r.h + r.below, color::Dark);
+        if (!i) canvas.rect(0, r.y, r.x, r.h + r.below, color::Dark);
+        if (i == r.count - 1) {  // the rest of the last row of flaps goes on to the edge
+          canvas.rect(x + r.w, r.y, W, r.h + r.below, color::Dark);
+          canvas.rect(x + r.w, r.y, W, bottom / 2, r.zoom > 4 ? uint8_t(color::Dark) : color_of(Plain, TOP));
+          canvas.rect(x + r.w, r.y + bottom / 2, W, bottom - bottom / 2, r.zoom > 4 ? uint8_t(color::Dark) : color_of(Plain, BOTTOM));
+        }
       }
       f.painted = as;
       const auto side = [&](int k) {
@@ -615,7 +641,6 @@ struct AlertBoard {
   void enter(int i) {
     now = i;
     const Scene& s = scene[i];
-    if (s.kind != Kind::Opening) stripes = false;
     if (s.kind != Kind::Page || (i && scene[i - 1].kind != Kind::Page))
       for (Row& r : row) r.on = false;
     switch (s.kind) {
@@ -627,10 +652,6 @@ struct AlertBoard {
 
   void take_turns() {
     const Scene& s = scene[now];
-    if (s.kind == Kind::Opening) {
-      if (!turns && talk[0].urgent() && t >= 1500) turns = 1, write(row[1], 0, 10, " LAST CALL", Yellow, Plain, 0);
-      return;
-    }
     if (s.kind == Kind::Page && talk[s.talk].urgent()) {
       // The lamp: only its color changes.
       Flap& lamp = row[1].flaps[9];
@@ -639,10 +660,7 @@ struct AlertBoard {
         if (lamp.to_style != style) lamp.from_style = lamp.to_style = style, lamp.from = LAMP, lamp.steps = 1, lamp.still = false, lamp.painted = 254, lamp.begin = t - row[1].period;
       }
     }
-    if (t - turned < TURN) return;
-    turned = t, turns++;
-    if (s.kind == Kind::Summary) summary_times(0);
-    else if (talk[s.talk].urgent()) status(row[1], talk[s.talk], Urgent, turns & 1, 0);
+    if (s.kind == Kind::Summary && t - turned >= TURN) turned = t, turns++, summary_times(0);
   }
 };
 
@@ -654,6 +672,11 @@ bool TalkAlert::done(uint32_t start, int stage) const {
   for (const uint32_t d : done_)
     if (d == start * 2 + uint32_t(stage)) return true;
   return false;
+}
+
+void TalkAlert::forget_after(uint32_t now) {
+  for (uint32_t& d : done_)
+    if (d / 2 > now + MINUTES[d % 2] * 60) d = 0;
 }
 
 Interruption::Due TalkAlert::look(uint32_t now) const {
@@ -675,6 +698,11 @@ Interruption::Due TalkAlert::look(uint32_t now) const {
 
 Interruption::Due TalkAlert::due(const WallTime& wall) {
   now_ = wall.trust == TimeTrust::None || wall.unix_s < 0 ? 0 : uint32_t(std::min<int64_t>(wall.unix_s, UINT32_MAX - 86400));
+  if (wall.trust == TimeTrust::Certain) {
+    // The time was wrong: what it brought too early is still to come. After small corrections it isn't.
+    if (now_ + FORGET_S < latest_) forget_after(now_), latest_ = now_;
+    latest_ = std::max(latest_, now_);
+  }
   if (asked_) return Due::Now;
   if (wall.trust != TimeTrust::Certain) return last_ = Due::No, checked_ = 0, Due::No;
   if (now_ != checked_) checked_ = now_, last_ = look(now_);
@@ -792,10 +820,11 @@ void TalkAlert::frame(FrameCtx& ctx, Canvas& canvas, Palette&) {
   b.t = ctx.t_ms;
   while (b.now + 1 < b.scenes && b.t >= b.scene[b.now + 1].at) b.enter(b.now + 1);
   b.take_turns();
-  if (b.stripes) b.paint_stripes(canvas);
   for (int i = 0; i < b.rows; i++) {
     b.paint_row(canvas, b.row[i]);
-    if (!i && b.scene[b.now].kind == AlertBoard::Kind::Page) b.paint_citizen(canvas, hall_color(b.talk[b.scene[b.now].talk].room));
+    const AlertBoard::Kind kind = b.scene[b.now].kind;
+    if (i == 1 && kind == AlertBoard::Kind::Opening && b.company[0]) b.paint_company(canvas);
+    if (!i && kind == AlertBoard::Kind::Page) b.paint_citizen(canvas, hall_color(b.talk[b.scene[b.now].talk].room));
   }
 }
 

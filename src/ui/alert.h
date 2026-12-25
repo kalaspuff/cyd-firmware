@@ -16,6 +16,7 @@ struct TalkAlert final : Interruption {
   static constexpr uint32_t MINUTES[STAGES] = {10, 5};  // before a talk starts
   static constexpr uint32_t LATE_S = 120;               // after that long, an alert is skipped
   static constexpr uint32_t SOON_S = 6;                 // the runner starts nothing else that long before one
+  static constexpr uint32_t FORGET_S = 15 * 60;         // when the clock falls back further, alerts come again
   static constexpr int MOST_TALKS = 5;
 
   Due due(const WallTime&) override;
@@ -42,11 +43,13 @@ struct TalkAlert final : Interruption {
   static constexpr int REMEMBERED = 64;  // more alerts than any day has
 
   bool done(uint32_t start, int stage) const;
+  void forget_after(uint32_t now);
   Due look(uint32_t now) const;
   void collect(const schedule::Schedule& s);
   void add(const schedule::Talk& talk, uint32_t minutes);
 
   uint32_t now_ = 0, checked_ = 0;
+  uint32_t latest_ = 0;  // the latest time that was certain, since the clock last fell back
   Due last_ = Due::No;
   uint8_t asked_ = 0;  // minutes that the console asked for
   uint32_t done_[REMEMBERED] = {};  // twice the start of a talk, plus the stage

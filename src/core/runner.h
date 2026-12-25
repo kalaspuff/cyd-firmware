@@ -26,7 +26,7 @@ struct Runner {
   // under way, it comes after that.
   bool flash(const char* text = nullptr);
   void announce(int minutes) { if (alert_) alert_->ask(minutes); }  // the next talks, whatever the time
-  void restart();                     // after someone else drew
+  void restart();                     // before someone else uses the arena or the canvas, and after
   void hold(bool on) { hold_ = on; }  // stay on one effect, without texts
 
   // Lends the canvas to someone who needs memory for some seconds, or takes it back. It's free once
