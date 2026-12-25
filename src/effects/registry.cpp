@@ -3,6 +3,10 @@
 #include "core/effect.h"
 
 #define ALL_EFFECTS(X) \
+  X(plasma) \
+  X(solids) \
+  X(blobs) \
+  X(fire) \
   X(rings)
 
 #define DECLARE(name) extern Effect& fx_##name;
