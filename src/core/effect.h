@@ -14,6 +14,9 @@ struct FrameCtx {
   Arena& arena;  // 40 KB, reset before start()
 };
 
+// What an effect looks like. Two of the same group don't follow each other in the loop.
+enum class Group : uint8_t { None, Flight, Text, Citizens, Solids, Pattern, Count };
+
 struct Effect {
   virtual const char* name() const = 0;
   // The canvas holds what was there before, and the palette only the fixed colors.
@@ -23,6 +26,8 @@ struct Effect {
 
   // How long the effect stays in the loop.
   virtual uint32_t duration_ms() const { return 20000; }
+
+  virtual Group group() const { return Group::None; }
 
   // Return true for about twice the frame rate, when frame() writes each row only after it asked
   // for that row with canvas.row(y), and asks for them from top to bottom. Then the next frame is
@@ -34,6 +39,6 @@ struct Effect {
   ~Effect() = default;  // effects are static, nobody deletes one
 };
 
-// The effects in the order they play, from src/effects/registry.cpp.
+// The effects, the one that plays first at the start: from src/effects/registry.cpp.
 extern Effect* const EFFECTS[];
 extern const int EFFECT_COUNT;

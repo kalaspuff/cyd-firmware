@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,80 @@ struct Panel final : Screen {
   }
   void tap(int, int) override { taps++, open_ = false; }
 };
+
+// Stands for an effect in the order, and draws nothing.
+struct Tagged final : Effect {
+  const char* name_ = "";
+  Group group_ = Group::None;
+  const char* name() const override { return name_; }
+  Group group() const override { return group_; }
+  void start(FrameCtx&, Canvas&, Palette&) override {}
+  void frame(FrameCtx&, Canvas&, Palette&) override {}
+};
+
+// The names in the order that `next` plays them. At `jump`, the console asks for one of them.
+std::vector<std::string> order(Canvas canvas, Arena& arena, uint32_t seed, Effect* const* effects, int count, int plays, int jump = -1) {
+  Runner run(canvas, arena, seed, effects, count, nullptr);
+  std::vector<std::string> seen;
+  for (uint32_t now = 0; int(seen.size()) < plays; now += 40) {
+    run.frame(now, {});
+    if (run.overlay().kind) continue;
+    if (seen.empty() || seen.back() != run.playing()) seen.push_back(run.playing());
+    if (int(seen.size()) == jump) run.play(effects[count / 2]->name());
+    else run.next(Overlay::Wipe);
+  }
+  return seen;
+}
+
+void orders(Canvas canvas, Arena& arena) {
+  // As many as the real effects with their groups, and a set that only just fits: half of them are
+  // of one group.
+  const size_t count = size_t(EFFECT_COUNT);
+  std::vector<Tagged> real_ones(count), few(8);
+  std::vector<Effect*> real, tight;
+  for (Tagged& e : real_ones) {
+    const Effect& like = *EFFECTS[real.size()];
+    e.name_ = like.name(), e.group_ = like.group();
+    real.push_back(&e);
+  }
+  static constexpr const char* NAMES[8] = {"0", "1", "2", "3", "4", "5", "6", "7"};
+  for (Tagged& e : few) {
+    e.name_ = NAMES[tight.size()];
+    if (tight.size() % 2) e.group_ = Group::Text;
+    tight.push_back(&e);
+  }
+  struct Set {
+    Effect* const* effects;
+    int count;
+  };
+  for (const Set set : {Set{real.data(), EFFECT_COUNT}, Set{tight.data(), 8}}) {
+    const size_t n = size_t(set.count);
+    auto group = [&](const std::string& name) {
+      for (int i = 0; i < set.count; i++)
+        if (name == set.effects[i]->name()) return set.effects[i]->group();
+      return Group::None;
+    };
+    std::set<std::vector<std::string>> all;
+    for (uint32_t seed = 1; seed <= 12; seed++) {
+      const auto names = order(canvas, arena, seed, set.effects, set.count, set.count * 3);
+      CHECK(names[0] == set.effects[0]->name());
+      for (size_t round = 0; round < 3; round++)
+        CHECK(std::set<std::string>(names.begin() + long(round * n), names.begin() + long(round * n + n)).size() == n);
+      for (size_t i = 1; i < names.size(); i++)
+        CHECK(names[i] != names[i - 1] && (group(names[i]) == Group::None || group(names[i]) != group(names[i - 1])));
+      CHECK(order(canvas, arena, seed, set.effects, set.count, set.count * 3) == names);
+      all.insert(names);
+    }
+    CHECK(all.size() == 12);
+  }
+  // One that was asked for by name counts as played, so each still plays once in the round.
+  const char* const asked = real[real.size() / 2]->name();
+  for (uint32_t seed = 1; seed <= 12; seed++) {
+    if (order(canvas, arena, seed, real.data(), EFFECT_COUNT, 2)[1] == asked) continue;
+    const auto names = order(canvas, arena, seed, real.data(), EFFECT_COUNT, EFFECT_COUNT, 2);
+    CHECK(names[2] == asked && std::set<std::string>(names.begin(), names.end()).size() == names.size());
+  }
+}
 
 // Lends the canvas while texts cover it, and whoever has it writes all over it.
 void lending() {
@@ -232,6 +307,8 @@ int main() {
     }
     CHECK(seen[Overlay::Text] > masks * 2 / 3 && masks > seen[Overlay::Text] * 2 / 3);
   }
+
+  orders(Canvas{pixels.data()}, arena);
 
   // Without a screen, a tap plays the next effect. Without effects, nothing breaks.
   Runner bare(Canvas{pixels.data()}, arena, 1, effects, 2, nullptr);

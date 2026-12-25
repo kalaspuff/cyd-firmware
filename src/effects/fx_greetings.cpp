@@ -152,6 +152,7 @@ struct Greetings final : Effect {
   uint8_t from = 255;  // the name that comes first, 255 before the first time
 
   const char* name() const override { return "greetings"; }
+  Group group() const override { return Group::Text; }
   bool races_beam() const override { return true; }
   uint32_t duration_ms() const override { return stage_start(ALL) + ALL_MS; }
 

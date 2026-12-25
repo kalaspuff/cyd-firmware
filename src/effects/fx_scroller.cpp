@@ -41,6 +41,7 @@ struct Scroller final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "scroller"; }
+  Group group() const override { return Group::Text; }
   bool races_beam() const override { return true; }
   static int advance(char c) {
     if (c == '*') return STAR_W;
