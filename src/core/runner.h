@@ -1,6 +1,7 @@
-// Loops the effects with transitions between them, and opens the tap screen. The device and the
-// simulator both run this.
+// Loops the effects with transitions and texts between them, and opens the tap screen. The device
+// and the simulator both run this.
 #pragma once
+#include "core/overlay.h"
 #include "core/screen.h"
 
 struct Runner {
@@ -11,12 +12,18 @@ struct Runner {
   // Draws the next frame into the canvas, and returns the palette to show it with. now_ms may
   // start anywhere and may wrap.
   const Palette& frame(uint32_t now_ms, const WallTime& wall);
+  // What to paint over that frame, row by row, on its way to the display.
+  const Overlay& overlay() const { return over_; }
 
   void tap(int x, int y);       // goes to the open screen, or opens it
-  void next();                  // plays the next effect, after a transition
+  // Plays the next effect, after a transition: one of Overlay::Kind, or a random one.
+  void next(int kind = Overlay::None);
   bool play(const char* name);  // plays that effect, after a transition; false if there is none
-  void restart() { phase_ = Phase::Boot, target_ = -1, open_screen_ = false; }  // after someone else drew
-  void hold(bool on) { hold_ = on; }  // stay on one effect
+  // Shows a text over the effect, or a random one: false if it's too long. If something else is
+  // under way, it comes after that.
+  bool flash(const char* text = nullptr);
+  void restart();                     // after someone else drew
+  void hold(bool on) { hold_ = on; }  // stay on one effect, without texts
 
   const char* playing() const;  // the effect's name, or "screen"
   // Whether the next frame may be drawn while the previous one is still being sent, by asking
@@ -26,11 +33,20 @@ struct Runner {
   Canvas& canvas() { return canvas_; }
 
  private:
-  enum class Phase : uint8_t { Boot, Play, Cover, Screen };
+  enum class Phase : uint8_t { Boot, Play, Screen };
+  // A transition or a text covers the picture, covers all of it, and uncovers it.
+  enum class Stage : uint8_t { Idle, Cover, Full, Uncover };
+  enum class Style : uint8_t { Slam, Inverted, Lines, Scroll };
 
   void start(int index, uint32_t now_ms);
-  void cover(int amount);
-  void leave(int index);
+  bool switches() const { return stage_ == Stage::Full && stage_ms_ >= full_ms_ && target_ >= 0; }
+  void step(uint32_t dt, uint32_t now_ms);
+  void begin();
+  void begin_mask(int kind);
+  void begin_text();
+  void pose();
+  void pose_text(uint32_t t);
+  void end();
 
   Canvas canvas_;
   Arena& arena_;
@@ -42,12 +58,21 @@ struct Runner {
   Phase phase_ = Phase::Boot;
   bool hold_ = false;
   bool open_screen_ = false;
-  bool fading_in_ = false;
-  int index_ = 0;    // the effect that plays
-  int target_ = -1;  // the effect that comes after the transition, or -1
-  uint8_t cover_color_ = color::Dark;
-  uint8_t cover_kind_ = 0;
+  bool still_ = false;  // the screen has closed: its last picture waits to be covered
+  int index_ = 0;       // the effect that plays
+  int target_ = -1;     // the effect that comes next, or -1
   uint32_t phase_start_ = 0, last_ms_ = 0;
-  Palette pal_{};  // the effect's
-  Palette out_{};  // what is shown while it fades in
+  Palette pal_{};
+
+  Stage stage_ = Stage::Idle;
+  Style style_ = Style::Slam;
+  uint32_t stage_ms_ = 0, cover_ms_ = 0, full_ms_ = 0, uncover_ms_ = 0;
+  uint32_t calm_ms_ = 0;  // how long nothing may cover the picture again
+  uint32_t text_at_ = 0;  // when a text interrupts the effect, or 0
+  int asked_kind_ = Overlay::None;
+  bool asked_text_ = false, text_was_cover_ = true;
+  int last_text_ = -1, wanted_index_ = -1;
+  uint8_t last_kind_ = 0, last_color_ = 0;
+  BigText wanted_;  // the text that was asked for, if it has lines
+  Overlay over_;
 };

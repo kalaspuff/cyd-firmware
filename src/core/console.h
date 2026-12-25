@@ -11,11 +11,13 @@
 // `resume` ends it. A packet is, all little endian: the bytes A5 5A C3 3C, its number (16 bits), the
 // payload's length (16), where the payload starts in the unpacked picture (32), the CRC-32 of the
 // header up to here without the first four bytes, and of the payload (32), and the payload, packed
-// by rle_pack. The unpacked picture is the 256 RGB565 colors and then the canvas.
+// by rle_pack. The unpacked picture is the 256 RGB565 colors and then the canvas, with the transition
+// or text that covers it.
 #pragma once
 #include <cstddef>
 #include <cstdint>
 
+#include "core/overlay.h"
 #include "core/palette.h"
 #include "core/screen.h"
 
@@ -32,14 +34,16 @@ struct ConsoleDevice {
   virtual void write(const void* data, size_t n) = 0;
   virtual void info(Console& out) = 0;  // one out.line() for each fact, "<key> <value>"
   virtual void tap(int x, int y) = 0;
-  virtual void next() = 0;
+  virtual void next(int kind) = 0;  // an Overlay::Kind, or 0 for any transition
+  virtual bool flash(const char* text) = 0;  // nullptr for any text; false when it's too long
   virtual void play(const char* name) = 0;  // the name exists
   virtual WallTime time() = 0;
   virtual void set_time(int64_t unix_s) = 0;
   virtual void flip() = 0;
   virtual void reboot() = 0;
-  // Stops drawing between two frames until resume(), and gives the canvas and what it was shown with.
-  virtual bool freeze(const uint8_t*& canvas, const Palette*& palette) = 0;
+  // Stops drawing between two frames until resume(), and gives the canvas and what it was
+  // shown with.
+  virtual bool freeze(const uint8_t*& canvas, const Palette*& palette, const Overlay*& overlay) = 0;
   virtual void resume() = 0;
   // Runs one effect for about `ms`. The loop starts anew after end_bench().
   virtual bool bench(int effect, uint32_t ms, BenchResult& result) = 0;
@@ -73,6 +77,7 @@ struct Console {
   void send(const char* text);
   void shot();
   bool pull(long number);
+  size_t picture(size_t at, const uint8_t*& bytes);
   void pack();
   void resume();
   void bench_line(int effect);
@@ -92,6 +97,9 @@ struct Console {
   uint32_t pulled_ms_ = 0;
   const uint8_t* canvas_ = nullptr;
   const Palette* palette_ = nullptr;
+  const Overlay* overlay_ = nullptr;
+  int free_ = color::Yellow;  // the picture's index for the color that the palette lacks
+  uint8_t row_[W];            // the part of the picture that is being packed
   long number_ = -1;    // of the packet in packet_
   size_t at_ = 0;       // where the next packet starts in the picture
   size_t packet_n_ = 0;

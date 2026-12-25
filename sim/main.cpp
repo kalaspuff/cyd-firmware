@@ -22,7 +22,7 @@ const char USAGE[] = R"(build/sim [options]: runs the firmware's loop and writes
 Times are milliseconds since the start. Folders are created as needed.
 
   --list            print the effects' names and exit
-  --effect NAME     play only this effect, rather than the whole loop
+  --effect NAME     play only this effect, rather than the whole loop, and without texts
   --from MS         the first frame to write (0); what comes before is still simulated
   --to MS           the last frame to write (10000)
   --fps N           frames per second (25)
@@ -34,6 +34,8 @@ Times are milliseconds since the start. Folders are created as needed.
   --mp4 FILE.mp4    the same as a video
   --scale N         enlarge --shot and --frames N times
   --tap MS:X,Y      tap the screen; may be given several times
+  --next MS[:NAME]  play the next effect, with that transition: iris, blinds, wipe, tiles, dissolve, cube, flash
+  --flash MS[:TEXT] show a text
   --now TIME        the wall clock at 0 ms (2026-12-27T14:20:00+01:00)
   --trust TRUST     how far the clock can be trusted: certain (default), uncertain or none
   --schedule FILE   the talks, instead of the built-in ones (see tools/schedule/build.py)
@@ -69,12 +71,19 @@ int64_t parse_iso(const std::string& s) {
   return days * 86400 + h * 3600 + mi * 60 + sec - offset;
 }
 
-Image picture(const Canvas& canvas, const Palette& pal, int scale) {
+// What the display shows.
+Image picture(const Canvas& canvas, const Palette& pal, const Overlay& overlay, int scale) {
+  uint16_t colors[Overlay::COLORS], shown[W];
+  for (int i = 0; i < Overlay::COLORS; i++) colors[i] = Overlay::rgb565(i);
   Image image(W * scale, H * scale);
   uint8_t* out = image.rgb.data();
   for (int y = 0; y < H * scale; y++) {
+    if (y % scale == 0) {
+      for (int x = 0; x < W; x++) shown[x] = pal.rgb565[canvas.px[y / scale * W + x]];
+      overlay.paint(y / scale, shown, colors);
+    }
     for (int x = 0; x < W * scale; x++) {
-      const int c = pal.rgb565[canvas.px[(y / scale) * W + x / scale]];
+      const int c = shown[x / scale];
       const int r = c >> 11, g = c >> 5 & 63, b = c & 31;
       *out++ = uint8_t(r << 3 | r >> 2);
       *out++ = uint8_t(g << 2 | g >> 4);
@@ -120,9 +129,11 @@ FILE* ffmpeg(const std::string& path, long fps, const char* options) {
   return f;
 }
 
-struct Tap {
+struct Event {
   uint32_t t_ms;
+  enum { Tap, Next, Flash } what;
   int x, y;
+  std::string text;
 };
 
 }  // namespace
@@ -132,7 +143,7 @@ int main(int argc, char** argv) {
   long from = 0, to = 10000, fps = 25, count = 16, scale = 1, seed = 1;
   int64_t now = parse_iso("2026-12-27T14:20:00+01:00");
   TimeTrust trust = TimeTrust::Certain;
-  std::vector<Tap> taps;
+  std::vector<Event> events;
 
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
@@ -171,10 +182,19 @@ int main(int argc, char** argv) {
       else if (t == "none") trust = TimeTrust::None;
       else die("--trust is certain, uncertain or none");
     } else if (a == "--tap") {
-      Tap tap{};
+      Event tap{};
       int used = 0;
       if (sscanf(v, "%u:%d,%d%n", &tap.t_ms, &tap.x, &tap.y, &used) != 3 || v[used]) die("--tap needs MS:X,Y");
-      taps.push_back(tap);
+      events.push_back(tap);
+    } else if (a == "--next" || a == "--flash") {
+      const std::string s = v, at = s.substr(0, s.find(':'));
+      Event e{uint32_t(number(a, at.c_str(), 0, 86400000)), a == "--next" ? Event::Next : Event::Flash, 0, 0, s.substr(std::min(s.size(), at.size() + 1))};
+      if (e.what == Event::Next && !e.text.empty()) {
+        for (int k = 1; overlay_name(k); k++)
+          if (e.text == overlay_name(k)) e.x = k;
+        if (!e.x) die("no transition is called " + e.text + " (see --help)");
+      }
+      events.push_back(e);
     } else {
       die("unknown option: " + a + " (see --help)");
     }
@@ -185,12 +205,14 @@ int main(int argc, char** argv) {
   for (int k = 0; k < EFFECT_COUNT; k++)
     if (effect.empty() || effect == EFFECTS[k]->name()) effects.push_back(EFFECTS[k]);
   if (effects.empty()) die("no effect is called " + effect + " (see --list)");
-  std::stable_sort(taps.begin(), taps.end(), [](const Tap& a, const Tap& b) { return a.t_ms < b.t_ms; });
+  std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.t_ms < b.t_ms; });
 
   static uint8_t pixels[W * H];
   alignas(8) static uint8_t scratch[ARENA_BYTES];
   Arena arena(scratch, sizeof scratch);
   Runner runner(Canvas{pixels}, arena, uint32_t(seed), effects.data(), int(effects.size()));
+
+  runner.hold(!effect.empty());
 
   if (!frames.empty()) std::filesystem::create_directories(frames);
   FILE* gif_pipe = gif.empty() ? nullptr : ffmpeg(gif, fps, "-vf 'split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none'");
@@ -205,16 +227,19 @@ int main(int argc, char** argv) {
   };
 
   sim_clock_set(now * 1000, trust);
-  size_t next_tap = 0;
+  size_t next_event = 0;
   double busy_us = 0, worst_us = 0;
   long drawn = 0, written = 0;
   const char* playing = "";
+  int over = 0;
   for (long n = 0; n <= last; n++) {
     const uint32_t t = uint32_t(n * 1000 / fps);
     sim_clock(t);
-    while (next_tap < taps.size() && taps[next_tap].t_ms <= t) {
-      runner.tap(taps[next_tap].x, taps[next_tap].y);
-      next_tap++;
+    for (; next_event < events.size() && events[next_event].t_ms <= t; next_event++) {
+      const Event& e = events[next_event];
+      if (e.what == Event::Tap) runner.tap(e.x, e.y);
+      else if (e.what == Event::Next) runner.next(e.x);
+      else if (!runner.flash(e.text.empty() ? nullptr : e.text.c_str())) die("too long for the screen: " + e.text);
     }
     const auto before = std::chrono::steady_clock::now();
     const Palette& pal = runner.frame(t, clock_now());
@@ -222,21 +247,22 @@ int main(int argc, char** argv) {
     busy_us += us, worst_us = std::max(worst_us, us), drawn++;
     if (arena.overflowed) die(std::string(runner.playing()) + " asked for more than the arena's 40 KB");
     if (strcmp(playing, runner.playing())) printf("%7u ms  %s\n", t, playing = runner.playing());
+    if (over != runner.overlay().kind && (over = runner.overlay().kind)) printf("%7u ms  %s\n", t, overlay_name(over));
 
     if (n < first) continue;
     if (!frames.empty()) {
       char name[24];
       snprintf(name, sizeof name, "/%07u.png", t);
-      if (!write_png(frames + name, picture(runner.canvas(), pal, int(scale)))) die("can't write to " + frames);
+      if (!write_png(frames + name, picture(runner.canvas(), pal, runner.overlay(), int(scale)))) die("can't write to " + frames);
       written++;
     }
     if (!shot.empty() && n == last) {
       make_parent(shot);
-      if (!write_png(shot, picture(runner.canvas(), pal, int(scale)))) die("can't write " + shot);
+      if (!write_png(shot, picture(runner.canvas(), pal, runner.overlay(), int(scale)))) die("can't write " + shot);
     }
     const bool sheeted = !sheet_path.empty() && on_sheet(n);
     if (!sheeted && !gif_pipe && !mp4_pipe) continue;
-    const Image image = picture(runner.canvas(), pal, 1);
+    const Image image = picture(runner.canvas(), pal, runner.overlay(), 1);
     if (sheeted) sheet.add(image);
     for (FILE* pipe : {gif_pipe, mp4_pipe})
       if (pipe && fwrite(image.rgb.data(), 1, image.rgb.size(), pipe) != image.rgb.size()) die("ffmpeg stopped");

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "assets/citizens.h"
+#include "assets/cyber.h"
 #include "assets/fonts.h"
 #include "assets/icons.h"
 #include "assets/logos.h"
@@ -312,6 +313,14 @@ void tiles() {
   s.write("tiles");
 }
 
+void cyber() {
+  Sheet s(1, 1, 3);
+  screen.fill(color::Yellow);
+  for (int y : {4, 84, 164}) draw(screen, CYBER_304, 8, y, color::Black);
+  s.add();
+  s.write("cyber");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -323,4 +332,5 @@ int main(int argc, char** argv) {
   icons();
   outlines();
   tiles();
+  cyber();
 }

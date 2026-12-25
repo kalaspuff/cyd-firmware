@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "core/canvas.h"
+#include "core/overlay.h"
 #include "core/palette.h"
 
 // How the panel is mounted and wired. Any task may change it; the next frame follows.
@@ -14,9 +15,13 @@ bool display_begin(const PanelMode& mode);  // false when there is no memory for
 void display_set_mode(const PanelMode& mode);
 void display_set_light(int percent);
 
-// Starts to send the canvas with this palette, which it copies. Waits until the previous frame no
+// How long core 0 took to make its slowest strip of 8 rows since the last call. Sending one takes
+// 1024 us, and making one must take less.
+uint32_t display_slowest_strip_us();
+
+// Starts to send the canvas with this palette and what lies over it, which it copies. Waits until the previous frame no
 // longer needs the canvas. Call it and display_wait_row() from one task only.
-void display_send(const uint8_t* canvas, const Palette& palette);
+void display_send(const uint8_t* canvas, const Palette& palette, const Overlay& overlay = {});
 
 // Returns once row y of the canvas is no longer needed for the frame on its way to the display.
 void display_wait_row(int y);

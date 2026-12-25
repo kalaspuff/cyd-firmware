@@ -11,7 +11,8 @@
 #   "svgelements==1.9.6",
 # ]
 # ///
-"""Turns the 40C3 style guide into src/assets: fonts, logos, citizens, icons, tiles, outlines.
+"""Turns the 40C3 style guide into src/assets: fonts, logos, citizens, icons, tiles, outlines. And the CYBER
+logo, which is from elsewhere.
 
     tools/assets/build.py                  # rebuild src/assets
     tools/assets/build.py --only icons     # just one group
@@ -33,6 +34,7 @@ import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+import cyber
 import fonts
 import outlines
 import pictures
@@ -84,6 +86,7 @@ def make(job):
 MAKERS = {
     "fonts": fonts.build, "citizens": pictures.citizens, "logos": pictures.logos,
     "icons": pictures.icons, "outlines": outlines.build, "tiles": tiles.build,
+    "cyber": cyber.build,
 }  # fmt: skip
 
 

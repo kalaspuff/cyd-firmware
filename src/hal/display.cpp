@@ -19,10 +19,13 @@ constexpr int STRIPS = 4;
 
 const uint8_t* canvas = nullptr;
 uint16_t colors[256];          // in the byte order of the display
+Overlay over;
+uint16_t over_colors[Overlay::COLORS];
 std::atomic<int> beam{H};      // rows of the canvas that have been turned into strips
 std::atomic<uint8_t> mode{0};  // see mode_bits
 TaskHandle_t sender = nullptr, drawer = nullptr;
 uint32_t waited_us = 0;
+std::atomic<uint32_t> slowest_us{0};  // strip since someone asked
 
 enum : uint8_t { FLIPPED = 1, INVERTED = 2, RGB = 4 };
 uint8_t mode_bits(const PanelMode& m) { return uint8_t((m.flipped ? FLIPPED : 0) | (m.inverted ? INVERTED : 0) | (m.rgb ? RGB : 0)); }
@@ -35,6 +38,18 @@ IRAM_ATTR void convert(const uint8_t* src, uint32_t* dst) {
     *dst++ = colors[four & 255] | uint32_t(colors[four >> 8 & 255]) << 16;
     *dst++ = colors[four >> 16 & 255] | uint32_t(colors[four >> 24]) << 16;
   }
+}
+
+// A strip as it goes to the display. The buffer is written 32 bits at a time and then in parts.
+void fill_strip(int strip, uint32_t* out) {
+  const uint32_t from = micros();
+  convert(canvas + strip * STRIP_ROWS * W, out);
+  if (over.kind != Overlay::None) {
+    auto* pixels = reinterpret_cast<uint16_t*>(out);
+    for (int i = 0; i < STRIP_ROWS; i++) over.paint(strip * STRIP_ROWS + i, pixels + i * W, over_colors);
+  }
+  const uint32_t us = micros() - from;
+  if (us > slowest_us) slowest_us = us;
 }
 
 #ifndef NO_DISPLAY
@@ -117,7 +132,7 @@ void send_frames(void*) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     for (int s = 0; s < H / STRIP_ROWS; s++) {
-      convert(canvas + s * STRIP_ROWS * W, strip);
+      fill_strip(s, strip);
       row_done((s + 1) * STRIP_ROWS);
       if (s % 10 == 9) delay(10);
     }
@@ -130,7 +145,7 @@ void send_frames(void*) {
     spi_transaction_t* done;
     for (int s = 0; s < H / STRIP_ROWS; s++) {
       if (flying == STRIPS) spi_device_get_trans_result(spi, &done, portMAX_DELAY), flying--;
-      convert(canvas + s * STRIP_ROWS * W, strips[s % STRIPS]);
+      fill_strip(s, strips[s % STRIPS]);
       row_done((s + 1) * STRIP_ROWS);
       spi_device_queue_trans(spi, &transfers[s % STRIPS], portMAX_DELAY), flying++;
     }
@@ -181,6 +196,7 @@ bool display_begin(const PanelMode& m) {
   command(0x11);  // wake up
   delay(120);
 #endif
+  for (int i = 0; i < Overlay::COLORS; i++) over_colors[i] = __builtin_bswap16(Overlay::rgb565(i));
   drawer = xTaskGetCurrentTaskHandle();
   return xTaskCreatePinnedToCore(send_frames, "display", 3072, nullptr, 10, &sender, 0) == pdPASS;
 }
@@ -201,11 +217,13 @@ void display_wait_row(int y) {
 }
 
 uint32_t display_waited_us() { return waited_us; }
+uint32_t display_slowest_strip_us() { return slowest_us.exchange(0); }
 
-void display_send(const uint8_t* pixels, const Palette& palette) {
+void display_send(const uint8_t* pixels, const Palette& palette, const Overlay& overlay) {
   display_wait_row(H - 1);
   for (int i = 0; i < 256; i++) colors[i] = __builtin_bswap16(palette.rgb565[i]);
   canvas = pixels;
+  over = overlay;
   beam.store(0, std::memory_order_release);
   xTaskNotifyGive(sender);
 }
