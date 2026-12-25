@@ -107,6 +107,7 @@ struct Btx final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "btx"; }
+  Group group() const override { return Group::Text; }
   uint32_t duration_ms() const override { return LENGTH; }
 
   void start(FrameCtx& ctx, Canvas& canvas, Palette& pal) override {

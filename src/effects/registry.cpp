@@ -24,7 +24,11 @@
   X(water) \
   X(warp) \
   X(citizen3d) \
-  X(btx)
+  X(btx) \
+  X(julia) \
+  X(corner) \
+  X(balls) \
+  X(blocks)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
