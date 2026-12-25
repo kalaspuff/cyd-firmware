@@ -5,7 +5,7 @@ on:
   pull_request:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 
@@ -28,3 +28,67 @@ jobs:
         with:
           name: contact-sheets
           path: build/out/*.png
+
+  tool:
+    name: tools/cyd.py
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx install uv
+      - run: make fake
+      - run: tools/test_cyd.py
+
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('platformio.ini') }}
+      - run: pipx install uv
+      - run: uv tool install platformio==6.2.0
+      - run: pio run
+      - name: Name the image
+        run: |
+          mkdir image
+          cp .pio/build/cyd/firmware.factory.bin image/cyd-firmware.bin
+          cd image
+          sha256sum cyd-firmware.bin | tee cyd-firmware.bin.sha256
+          ls -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cyd-firmware
+          path: image/
+
+  release:
+    name: Update the latest release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [portable, tool, firmware]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: cyd-firmware
+      - name: Upload
+        run: |
+          sha256sum --check cyd-firmware.bin.sha256
+          # Move the tag to this commit, or make it.
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true ||
+            gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
+          notes="Built from $GITHUB_SHA. Flash cyd-firmware.bin at offset 0, or run: tools/cyd.py flash latest"
+          if gh release view latest > /dev/null 2>&1; then
+            gh release edit latest --prerelease --title "Latest build of main" --notes "$notes"
+          else
+            gh release create latest --prerelease --verify-tag --title "Latest build of main" --notes "$notes"
+          fi
+          gh release upload latest cyd-firmware.bin cyd-firmware.bin.sha256 --clobber
