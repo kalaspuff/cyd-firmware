@@ -97,7 +97,7 @@ Seamless squares for rotozoomers and tunnels: `tile.at(u, v)` wraps around, and 
 | `TILE_LOGO`, `TILE_CHAOSKNOTEN`, `TILE_HEART`, `TILE_SWIRL`, `TILE_CAT`, `TILE_BARBARA` | 64 | one icon each |
 | `FACE_TOP`, `FACE_LEFT`, `FACE_RIGHT` | 64 | the logo's faces as squares, for the sides of a cube (these don't repeat seamlessly) |
 
-A tile of 128 takes 16 KB, which fits in the ESP32's flash cache; a loop that samples it at any angle stays fast. `memcpy` a tile of 64 to the arena if it still is too slow.
+A tile of 128 takes 16 KB, which fits in the ESP32's 32 KB flash cache, so sampling it at any angle should be fast (not measured yet). If it isn't, copy a tile of 64 to the arena.
 
 ## Outlines: `outlines.h`
 
