@@ -25,6 +25,7 @@ Firmware that turns a CYD, a cheap ESP32 board with a 320x240 touch display, int
 - A **filled** tag means a talk is running in that hall, an **outlined** one that none is. White titles run now, green ones are still to come.
 - The **German flag** marks a talk in German. The schedule holds the talks in English, plus four German events: Opening Ceremony, Closing Ceremony, Hacker Jeopardy and Security Nightmares. So a hall without a talk here isn't necessarily free.
 - **Set the clock:** pick the day, set the time in Hamburg with **+** and **−**, then tap the green bar at the bottom.
+- **WiFi:** at 40C3 the CYD joins the open `40C3-legacy` network for a few seconds every half an hour, sets its clock and fetches changes of the schedule. Big yellow texts play while it does. It works without WiFi too.
 - **BOOT button:** a short press plays the next effect (from the talks too), a long one turns the picture upside down.
 
 ## Put it on a CYD
