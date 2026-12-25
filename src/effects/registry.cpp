@@ -13,7 +13,10 @@
   X(rotozoom) \
   X(fire) \
   X(rings) \
-  X(greetings)
+  X(greetings) \
+  X(voxel) \
+  X(kefrens) \
+  X(water)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
