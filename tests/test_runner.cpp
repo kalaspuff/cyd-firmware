@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <set>
 #include <string>
@@ -5,6 +6,7 @@
 
 #include "check.h"
 #include "core/runner.h"
+#include "schedule/schedule.h"
 
 namespace {
 
@@ -118,6 +120,74 @@ void orders(Canvas canvas, Arena& arena) {
     if (order(canvas, arena, seed, real.data(), EFFECT_COUNT, 2)[1] == asked) continue;
     const auto names = order(canvas, arena, seed, real.data(), EFFECT_COUNT, EFFECT_COUNT, 2);
     CHECK(names[2] == asked && std::set<std::string>(names.begin(), names.end()).size() == names.size());
+  }
+}
+
+// Lends the canvas while texts cover it, and whoever has it writes all over it.
+void lending() {
+  std::vector<uint8_t> pixels(size_t(W) * H);
+  std::vector<uint64_t> memory(ARENA_BYTES / 8);
+  const WallTime wall{schedule::kEventBegin + 50000, TimeTrust::Certain};
+  Rng rng(4);
+  for (uint32_t seed = 1; seed <= 12; seed++) {
+    Arena arena(memory.data(), ARENA_BYTES);
+    Runner r(Canvas{pixels.data()}, arena, seed);
+    uint32_t now = seed * 1000;
+    int texts = 0;
+    BigText last{};
+    const auto run = [&](uint32_t ms) {
+      for (const uint32_t end = now + ms; now < end; now += 40) {
+        const bool was = r.lent();
+        r.frame(now, wall);
+        if (!r.lent()) continue;
+        if (was) CHECK(std::count(pixels.begin(), pixels.end(), 77) == W * H);  // it's not ours now
+        for (uint8_t& p : pixels) p = 77;
+        uint16_t colors[Overlay::COLORS], row[W];
+        for (int i = 0; i < Overlay::COLORS; i++) colors[i] = Overlay::rgb565(i);
+        for (int y = 0; y < H; y++) {
+          std::fill(row, row + W, uint16_t(0x1234));
+          r.overlay().paint(y, row, colors);
+          CHECK(std::count(row, row + W, uint16_t(0x1234)) == 0);  // nobody sees that
+        }
+        texts += memcmp(&last, &r.overlay().text, sizeof last) != 0;
+        last = r.overlay().text;
+      }
+    };
+    const auto wait = [&](bool lent, uint32_t most) {
+      uint32_t waited = 0;
+      while (r.lent() != lent && waited < most) run(40), waited += 40;
+      return r.lent() == lent;
+    };
+    // From any point of an effect, a mask or a text.
+    run(500 + rng.below(3000));
+    if (seed % 3 == 1) r.next(Overlay::Cube), run(100 + rng.below(1500));
+    if (seed % 3 == 2) r.flash(), run(100 + rng.below(1500));
+    r.lend(true);
+    CHECK(wait(true, 4000));
+    run(9000);
+    CHECK(texts >= 6);  // it isn't a still picture
+    // Whatever anybody asks for in between.
+    r.play("fire"), r.next(), r.flash("HELLO"), r.restart(), run(3000);
+    CHECK(r.lent() && !r.impatient());
+    if (seed & 1) {
+      // Back to an effect, which finds nothing of what was written there.
+      r.lend(false), run(3500);
+      CHECK(!r.lent() && !strcmp(r.playing(), "fire"));
+    } else {
+      // A tap waits for the canvas, and gets it as soon as it's back.
+      r.tap(1, 1), run(80);
+      CHECK(r.impatient() && r.lent() && strcmp(r.playing(), "screen"));
+      r.lend(false), run(40);
+      CHECK(!r.impatient() && !strcmp(r.playing(), "screen"));
+      // While the screen is open nobody else gets it, and after that they do.
+      r.lend(true), run(5000);
+      CHECK(!r.lent() && !strcmp(r.playing(), "screen"));
+      r.tap(W - 5, 5);
+      CHECK(wait(true, 3000));
+      r.lend(false), run(3000);
+    }
+    CHECK(strcmp(r.playing(), "screen"));
+    CHECK(std::count(pixels.begin(), pixels.end(), 77) < W * H / 4);
   }
 }
 
@@ -250,5 +320,6 @@ int main() {
   empty.next();
   empty.frame(0, wall);
   arena.reset();
+  lending();
   return check_result();
 }

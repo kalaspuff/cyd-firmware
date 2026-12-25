@@ -1,5 +1,6 @@
 // Drives the talks screens with taps and times, as a person with a finger would.
 #include "core/runner.h"
+#include "net/net.h"
 #include "talks_bench.h"
 
 namespace {
@@ -391,6 +392,15 @@ void test_clock(Bench& b) {
   b.tap(CLOCK);
   b.tap(SET);
   CHECK(b.talks.view() == View::Clock);
+
+  // It says so when the time may come by itself, and that somebody waits for it; not once it's certain.
+  net::set_looking(true);
+  for (const TimeTrust trust : {TimeTrust::None, TimeTrust::Uncertain, TimeTrust::Certain}) {
+    b.start(at(27, 12, 0), trust);
+    if (trust != TimeTrust::None) b.tap(CLOCK);
+    CHECK(b.talks.view() == View::Clock && (b.count(color::Sage, 0, 0, 268, 32) > 100) == (trust != TimeTrust::Certain));
+  }
+  net::set_looking(false);
 
   // The time arrives over WiFi while it asks.
   b.start(0, TimeTrust::None);

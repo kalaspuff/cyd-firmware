@@ -117,6 +117,7 @@ bool Runner::flash(const char* text) {
 }
 
 void Runner::restart() {
+  if (lent()) return;  // it will be, with the next effect
   end();
   phase_ = Phase::Boot, target_ = -1, asked_kind_ = 0, calm_ms_ = deaf_ms_ = 0;
   open_screen_ = asked_text_ = false;
@@ -129,6 +130,8 @@ void Runner::start(int index, uint32_t now_ms) {
   phase_start_ = now_ms;
   target_ = -1, asked_kind_ = 0;
   still_ = false;
+  if (covered_) canvas_.fill(color::Dark);
+  covered_ = false;
   const uint32_t length = effects_[index_]->duration_ms();
   text_at_ = length >= 10000 && !rng_.below(3) ? length / 100 * uint32_t(rng_.range(35, 65)) : 0;
   arena_.reset();
@@ -190,9 +193,20 @@ void Runner::begin_text() {
   }
 }
 
+// A text that covers the canvas at once, while someone else has it: the first one, or the next.
+void Runner::begin_cover() {
+  if (target_ < 0) target_ = following();
+  begin_text();
+  style_ = Style::Slam, cover_ms_ = 0, full_ms_ = 1200, uncover_ms_ = 300;
+  covered_ = true;
+}
+
 // Begins what is due, if anything.
 void Runner::begin() {
-  if (target_ >= 0) {
+  if (lend_) {
+    begin_cover();
+    asked_text_ = false, asked_kind_ = 0;
+  } else if (target_ >= 0) {
     if (asked_kind_ == Overlay::Text) begin_text();
     else begin_mask(asked_kind_);
     asked_kind_ = 0;
@@ -228,6 +242,9 @@ void Runner::step(uint32_t dt, uint32_t now_ms) {
     // The last frame covered everything, so nobody sees how long this takes.
     start(target_, now_ms);
     stage_ = Stage::Uncover, stage_ms_ = 0;
+  } else if (stage_ == Stage::Full && stage_ms_ >= full_ms_ && lent()) {
+    begin_cover();
+    stage_ms_ = 0;
   } else if (stage_ == Stage::Full && stage_ms_ >= full_ms_) {
     stage_ = Stage::Uncover, stage_ms_ = 0;
   } else {
@@ -300,7 +317,9 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
   last_ms_ = now_ms;
   deaf_ms_ -= passed < deaf_ms_ ? passed : deaf_ms_;
 
-  if (phase_ != Phase::Screen && open_screen_) {
+  if (phase_ != Phase::Screen && open_screen_ && !lent()) {
+    if (covered_) canvas_.fill(color::Dark);
+    covered_ = false;
     deaf_ms_ = DEAF_MS;
     end();
     calm_ms_ = SCREEN_CALM_MS;

@@ -14,7 +14,7 @@ build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole l
 build/sim --effect rings --flash "1000:HACK THE PLANET" --to 3500 --gif build/out/flash.gif
 build/sim --effect rings --next 1000:iris --to 2500 --gif build/out/iris.gif
 build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
-build/sim --schedule FILE --trust uncertain ...   # other talks; a clock that is only a guess
+build/sim --schedule FILE --trust uncertain ...   # other talks; a clock that is only a guess; --wifi: it looks for one
 ```
 
 The firmware needs PlatformIO (`uv tool install platformio`):
@@ -33,7 +33,8 @@ tools/cyd.py --help      # flash, backup, shot, tap, fx, next, text, bench, time
 - `src/ui/`: the talks screens, `talks.cpp`. `ui.cpp` says which `Screen` a tap opens. Portable.
 - `src/schedule/`: the schedule's format, reader and now/next queries. Portable.
 - `src/assets/`: generated fonts and pictures.
-- `src/hal/`: everything ESP32. `src/net/`: WiFi, NTP, schedule updates; it sets the clock with `clock_set()` from `hal/clock.h`.
+- `src/net/`: decides when and how to get the time and schedule changes, and what to believe. Portable: `updater.h` says what it needs of the hardware (`Link`).
+- `src/hal/`: everything ESP32. For the network, `net.cpp` has sockets, TLS and flash, `wifi.cpp` the radio, and `qemu_ethernet.cpp` takes its place in QEMU.
 - `sim/`: the simulator. `tools/`: Python tools, each a `uv run` script with inline dependencies.
 - `tests/test_*.cpp`: standalone programs whose `main()` returns non-zero on failure (`tests/check.h` helps). They run from the top of the repository.
 
@@ -68,13 +69,21 @@ A `Screen` (`src/core/screen.h`) gets the canvas and palette as the effect left 
 
 The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target is a `zone()` added where it is drawn, and fixed texts go through `label()`: one that doesn't fit makes `cramped()` true, which `tests/test_talks_sweep.cpp` looks for at every time of the congress. A downloaded schedule goes in with `talks_use_schedule()`. The schedule leaves out most German talks, so a hall without a talk isn't free: the screens say "Next in English", never "break". White titles run now, sage ones are still to come. `sim/clock.cpp` stands in for `hal/clock.h` outside the device.
 
+## WiFi
+
+- A client only: no access point, no open port, no mDNS, no update of the firmware. It's on for some seconds after power-on and every 30 minutes, sooner after a failure or while someone looks at a clock that isn't certain. `wifi` in the console says how the last try went, and why it failed; `wifi try` tries now; `wifi set <ssid> [password]` adds a second network for tests.
+- Whatever arrives is hostile. Two of four NTP servers must agree, in December 2026, and a jump has to be confirmed. The `Date` that comes over HTTPS overrules them. The prebuilt mbedTLS doesn't check the dates of certificates (`MBEDTLS_HAVE_TIME_DATE` is off): `Updater::download` does.
+- A download goes into the slot of the `schedule` partition that isn't in use, and counts only if `Schedule::open()` takes the whole file. At boot the newest of both slots and the built-in one wins, so a cut-off write does no harm.
+- TLS needs more memory than is left beside WiFi. So the runner lends it the canvas (`Runner::lend`) for the 2 to 3 seconds of a download: texts that need no canvas follow each other meanwhile. A tap ends the download at once.
+- `tests/test_net.cpp` plays a network that is slow, absent, strange or hostile. The real TLS runs in QEMU: `-nic user,model=open_eth` gives `pio run -e qemu` a network, and `wifi try` starts.
+
 ## The device
 
 - Core 1 draws (`loop()` in `src/hal/main.cpp`). Core 0 turns the canvas into RGB565 strips and sends them by DMA, reads touch and the BOOT button, and answers the serial console at 460800 baud.
 - BOOT: a short press plays the next effect, a long one turns the picture upside down.
 - Taps: `TapDetector` in `src/core/input.h`, tuned by hand on the real board. `tests/touch_recording.h` has the taps it must catch. When touch misbehaves, `tools/cyd.py touch 20` shows each tap live, and touches that didn't count.
 - `src/core/console.h` describes the console and how pictures travel. `bench` times every effect: look there when one is slow.
-- The canvas and the arena are allocated first thing in `setup()`. About 100 KB of heap is left, with 70 KB in one piece, and WiFi with TLS needs most of it: watch `heap_free` and `heap_least` in `info`.
+- The canvas and the arena are allocated first thing in `setup()`. About 60 KB of heap is left, and the WiFi takes most of it while it's on: `wifi` says how much was left at the worst moment of the last try.
 - An SD card may sit in the slot. It isn't ours: never drive its pins (5, 18, 19, 23).
 - `partitions.csv` keeps 512 KB for downloaded schedules (`schedule`, data, subtype 0x40).
-- `pio run -e qemu` builds without the display's SPI, whose interrupt Espressif's QEMU lacks: boot, console, clock, storage and drawing work there.
+- `pio run -e qemu` builds without the display's SPI, whose interrupt Espressif's QEMU lacks: boot, console, clock, storage, drawing and the network (over Ethernet) work there.

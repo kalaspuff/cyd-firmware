@@ -51,7 +51,9 @@ struct ConsoleDevice {
   // Commands that only the real device has. Returns false when it doesn't know this one, and
   // otherwise sets `error` if it failed.
   virtual bool command(Console&, const char* /*name*/, const char* /*args*/, const char*& /*error*/) { return false; }
-  virtual const char* help() { return nullptr; }  // about those, one line each
+  // The same for those that only tell something and never fail, so that a repeated one can run again.
+  virtual bool tell(Console&, const char* /*name*/, const char* /*args*/) { return false; }
+  virtual const char* help(int /*part*/) { return nullptr; }  // about those, one line each; parts from 0 on
 
  protected:
   ~ConsoleDevice() = default;
