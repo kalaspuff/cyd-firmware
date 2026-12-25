@@ -29,9 +29,10 @@ void test_targets(Bench& b) {
   for (int r = 0; r < kRooms; r++) {
     for (const int x : {2, 160, 317}) {
       for (const int y : {32, 50, 70}) {
+        if (r == 0 && x == 317 && y < 44) continue;  // the cross reaches down there
         b.tap({x, y + r * 42});
         CHECK(b.talks.view() == View::Hall && b.talks.room() == Room(r));
-        CHECK(b.pixel(48, 1) == HALLS[r]);
+        CHECK(b.pixel(52, 1) == HALLS[r]);
         b.tap(x == 160 ? Spot{120, 14} : BACK);  // the hall's name goes back too
         CHECK(b.talks.view() == View::Halls);
         CHECK(b.pixel(0, 31 + r * 42) == HALLS[r]);
@@ -79,6 +80,34 @@ void test_targets(Bench& b) {
   CHECK(!b.open);
 }
 
+// Back and close reach far past what is drawn, to the corners, and win over what lies there.
+void test_corners(Bench& b) {
+  for (const Spot s : {Spot{319, 0}, Spot{249, 1}, Spot{319, 43}, Spot{249, 43}}) {
+    b.start(at(27, 12, 10));
+    b.tap(s);
+    CHECK(!b.open);
+  }
+  for (const Spot s : {Spot{319, 0}, Spot{245, 1}, Spot{319, 55}, Spot{245, 55}}) {
+    b.start(at(27, 12, 10));
+    b.tap(row(1));
+    b.tap(s);
+    CHECK(!b.open);
+  }
+  for (const Spot s : {Spot{0, 0}, Spot{79, 0}, Spot{0, 55}, Spot{79, 55}}) {
+    b.start(at(27, 12, 10));
+    b.tap(row(1));
+    b.tap(s);
+    CHECK(b.talks.view() == View::Halls);
+  }
+  // Between the clock and the cross lies a gap that does nothing.
+  b.start(at(27, 12, 10));
+  b.tap({244, 14});
+  CHECK(b.open && b.talks.view() == View::Halls);
+  b.tap(row(1));
+  b.tap({241, 14});
+  CHECK(b.open && b.talks.view() == View::Hall);
+}
+
 void test_timeout(Bench& b) {
   for (const Spot s : {Spot{160, 239}, row(0), CLOCK}) {
     b.start(at(27, 12, 10));
@@ -104,11 +133,11 @@ void test_time_passes(Bench& b) {
   b.tap(BACK);
   CHECK(b.talks.view() == View::Halls);
 
-  // How far along: the box under the hall's name fills up.
+  // How far along: the bar at the lower edge of the hall's tag fills up.
   int before = 0;
   for (const int minute : {5, 20, 40, 59}) {
     b.jump(at(27, 13, minute));
-    const int filled = b.count(color::Green, 0, 52, 78, 17);
+    const int filled = b.count(color::Green, 1, 65, 76, 4);
     CHECK(filled > before);
     before = filled;
   }
@@ -179,10 +208,12 @@ void test_waiting(Bench& b) {
   b.start(at(28, 20, 5));
   for (int r = 0; r < kRooms; r++) {
     const int y = 30 + r * 42;
-    // Only the running talk has a filled tag. Every row has a title and a line below it.
-    CHECK((b.count(HALLS[r], 0, y, 78, 20) > 78 * 20 / 2) == (r == 1));
-    CHECK(b.count(r == 4 ? color::Sage : color::Light, 83, y, 230, 29) > 100);
-    CHECK(b.count(HALLS[r], 83, y + 29, 230, 12) > 60);
+    // Only the running talk has a filled tag and a white title. A hall that waits says first when,
+    // and then what.
+    CHECK((b.count(HALLS[r], 0, y, 78, 19) > 78 * 19 / 2) == (r == 1));
+    CHECK((b.count(color::Light, 83, y, 230, 42) > 0) == (r == 1));
+    CHECK(b.count(HALLS[r], 83, r == 1 || r == 4 ? y + 29 : y, 230, 13) > 60);
+    CHECK(r == 1 || b.count(color::Sage, 83, y + 9, 230, 19) > 40);
   }
   CHECK(flags(b, 0, 0, W, H) == 0);
   const int talks[] = {0, 0, 1, 0, -1};
@@ -245,7 +276,7 @@ void test_flag(Bench& b) {
       b.tap(row(1));
       CHECK(b.talks.view() == View::Hall);
       CHECK(flags(b, 0, 0, W, H) == 2 * de);
-      list_ink[de] = b.count(color::Light, 0, 200, W, 40) - border;
+      list_ink[de] = b.count(color::Sage, 0, 200, W, 40);
       talks_use_schedule(nullptr);
     }
     CHECK(now_flags == 1);
@@ -256,25 +287,74 @@ void test_flag(Bench& b) {
   }
 }
 
+// Whether a line of text ends in the dots of an ellipsis: ink in its lowest rows only.
+bool ends_in_ellipsis(const Bench& b, uint8_t c, int top) {
+  int right = W - 7;
+  while (right > 83 && !b.count(c, right, top, 1, 12)) right--;
+  return b.count(c, right - 6, top, 7, 8) == 0 && b.count(c, right - 6, top + 8, 7, 2) >= 8;
+}
+
+// A title that goes on says so, on every page but the last.
+void test_long_titles(Bench& b) {
+  const std::string title =
+      "Have you tried turning it off and on again? The rising threat of destructive embedded wiper malware against critical infrastructure here";
+  const Bytes file = schedule_file({{0, at(27, 11, 0), at(27, 12, 0), title},
+                                    {1, at(27, 11, 0), at(27, 12, 0), "Two lines are enough for this title, all of it"},
+                                    {2, at(27, 13, 0), at(27, 14, 0), title}});
+  Schedule s;
+  CHECK(s.open(file.data(), file.size()) == Error::None);
+  talks_use_schedule(&s);
+  b.start(at(27, 11, 30));
+  CHECK(ends_in_ellipsis(b, color::Light, 46));
+  CHECK(!ends_in_ellipsis(b, color::Light, 88));
+  CHECK(ends_in_ellipsis(b, color::Sage, 114 + 29));
+  b.wait(5000);
+  CHECK(ends_in_ellipsis(b, color::Light, 46));
+  b.wait(3000);
+  CHECK(!ends_in_ellipsis(b, color::Light, 46) && !ends_in_ellipsis(b, color::Light, 33));
+  talks_use_schedule(nullptr);
+}
+
+void test_empty(Bench& b) {
+  Schedule none;
+  talks_use_schedule(&none);  // a download that holds nothing: rather the built-in talks
+  b.start(at(27, 6, 0));
+  b.tap(row(0));
+  CHECK(b.talks.shown_talk() == 0);
+  talks_use_schedule(nullptr);
+}
+
 void test_clock(Bench& b) {
   // Unknown: it asks, and closing goes back to the effects without showing any talks.
   b.start(0, TimeTrust::None);
   CHECK(b.talks.view() == View::Clock);
   b.tap(BACK);
   CHECK(b.talks.view() == View::Clock);
-  b.tap(SET);  // no day yet
-  CHECK(b.talks.view() == View::Clock && clock_now().trust == TimeTrust::None);
+  // It shows nothing like a real time, and takes none until the day and every digit are chosen.
+  const auto refused = [&] {
+    b.tap(SET);
+    return b.talks.view() == View::Clock && clock_now().trust == TimeTrust::None && b.pixel(4, 236) == color::Dark;
+  };
+  CHECK(refused());
   b.tap(day(28));
-  set_digits(b, {1, 1, 3, -1});  // 12:00 to 23:39
+  for (int i = 0; i < 4; i++) {
+    CHECK(refused());
+    CHECK(b.count(color::Light, COLUMN[i] - 20, 116, 40, 12) == 0);  // a dash
+    b.tap(minus(i));  // from no digit to the highest one
+    CHECK(b.count(color::Light, COLUMN[i] - 20, 116, 40, 12) > 0);
+  }
   b.tap(SET);
   CHECK(b.talks.view() == View::Halls && clock_now().trust == TimeTrust::Certain);
-  CHECK(clock_now().unix_s == at(28, 23, 39));
+  CHECK(clock_now().unix_s == at(28, 23, 59));
+  b.start(0, TimeTrust::None);
+  set_digits(b, {1, 1, 1, 1});  // 00:00, but on which day?
+  CHECK(refused());
 
   // Every day and digit, both ways round.
   for (int d = 27; d <= 30; d++) {
     b.start(0, TimeTrust::None);
     b.tap(day(d));
-    set_digits(b, {-2, -1, -5, 7});  // the tens of hours go 1, 0, 2, and 22 loses nothing
+    set_digits(b, {-1, -3, -5, 8});  // after 2, the ones of the hour go 3, 2, 1
     b.tap(SET);
     CHECK(clock_now().unix_s == at(d, 21, 17));
   }
@@ -334,6 +414,9 @@ int main() {
   test_clock(b);
   test_waiting(b);
   test_flag(b);
+  test_corners(b);
+  test_long_titles(b);
+  test_empty(b);
 
   talks_use_schedule(nullptr);
 
@@ -345,10 +428,24 @@ int main() {
     for (uint32_t t = from; t < to; t += 40) sim_clock(t), runner.frame(t, clock_now());
   };
   run(0, 1000);
+  const auto showing = [&] { return std::string(runner.playing()) == "screen"; };
   runner.tap(160, 120);
-  run(1000, 20000);
-  CHECK(std::string(runner.playing()) == "screen");
+  run(1000, 1080);
+  runner.tap(CLOSE.x, CLOSE.y);  // the second half of a double tap
+  run(1080, 20000);
+  CHECK(showing());
   run(20000, 27000);
-  CHECK(std::string(runner.playing()) != "screen");
+  CHECK(!showing());
+  runner.tap(160, 120);
+  run(27000, 27400);
+  runner.tap(CLOSE.x, CLOSE.y);
+  run(27400, 27480);
+  CHECK(!showing());
+  runner.tap(CLOSE.x, CLOSE.y);  // again: this doesn't open it anew
+  run(27480, 27800);
+  CHECK(!showing());
+  runner.tap(CLOSE.x, CLOSE.y);
+  run(27800, 27880);
+  CHECK(showing());
   return check_result();
 }

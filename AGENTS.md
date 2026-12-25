@@ -64,7 +64,7 @@ Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>
 
 A `Screen` (`src/core/screen.h`) gets the canvas and palette as the effect left them, the arena, taps, and a `WallTime`, which says whether the time is certain, uncertain (after a power cut) or unknown.
 
-The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target is a `zone()` added where it is drawn, and fixed texts go through `label()`: one that doesn't fit makes `cramped()` true, which `tests/test_talks_sweep.cpp` looks for at every time of the congress. A downloaded schedule goes in with `talks_use_schedule()`. The schedule leaves out most German talks, so a hall without a talk isn't free: the screens say "No English talk". `sim/clock.cpp` stands in for `hal/clock.h` outside the device.
+The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target is a `zone()` added where it is drawn, and fixed texts go through `label()`: one that doesn't fit makes `cramped()` true, which `tests/test_talks_sweep.cpp` looks for at every time of the congress. A downloaded schedule goes in with `talks_use_schedule()`. The schedule leaves out most German talks, so a hall without a talk isn't free: the screens say "Next in English", never "break". White titles run now, sage ones are still to come. `sim/clock.cpp` stands in for `hal/clock.h` outside the device.
 
 ## The device
 
