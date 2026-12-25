@@ -3,8 +3,8 @@
 #include "core/effect.h"
 
 #define ALL_EFFECTS(X) \
-  X(plasma) \
   X(solids) \
+  X(plasma) \
   X(blobs) \
   X(fire) \
   X(rings)

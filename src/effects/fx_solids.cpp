@@ -302,7 +302,9 @@ struct Solids final : Effect {
     if (step % 4 == 0) decal = 1 - smooth((float(in) - float(STAY_MS) + 500) / 500);
     if (step % 4 == 3) decal = smooth((float(in) - float(STEP_MS) + 100) / 100);
     if (step && step % 4 == 0) decal = fminf(decal, smooth(float(in) / 500));
-    const uint32_t tint = mix_rgb(FIXED_RGB[from.tint], FIXED_RGB[to.tint], int(k * 256));
+    // By way of a pale color, as halfway between green and pink there is mud.
+    const int pale = int((1 - fabsf(2 * k - 1)) * 170);
+    const uint32_t tint = mix_rgb(mix_rgb(FIXED_RGB[from.tint], FIXED_RGB[to.tint], int(k * 256)), FIXED_RGB[color::Light], pale);
     const uint32_t deep = mix_rgb(FIXED_RGB[color::Dark], tint, 76), high = mix_rgb(tint, FIXED_RGB[color::Light], 110);
     for (int i = 0; i < SHADES; i++) {
       const uint32_t c = i < 8 ? mix_rgb(deep, tint, i * 32) : mix_rgb(tint, high, (i - 7) * 64);

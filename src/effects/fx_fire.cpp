@@ -23,6 +23,8 @@ constexpr int CELL = 4;           // cells to a pixel of the font's drawing
 constexpr int TEXT_W = 30, TEXT_H = 10;  // in the drawing's pixels
 constexpr int TEXT_X = (CW - TEXT_W * CELL) / 2 + 2, TEXT_Y = 52;
 
+constexpr uint8_t CLEAR = 255;
+
 struct Spark {
   int16_t x, y;    // sixteenths of a cell
   int16_t vx, vy;  // per step
@@ -33,6 +35,7 @@ struct State {
   uint8_t heat[ROWS][CW];
   uint8_t cold[COLD * COLD];
   uint32_t letters[TEXT_H];
+  uint8_t text[TEXT_H * CELL + 2][TEXT_W * CELL + 2];  // a color for each cell, or CLEAR
   Spark sparks[SPARKS];
   uint32_t steps;
 };
@@ -68,6 +71,13 @@ struct Fire final : Effect {
         }
       pen += g->advance;
     }
+    // Light, with a dark line around it.
+    for (int j = 0; j < TEXT_H * CELL + 2; j++)
+      for (int i = 0; i < TEXT_W * CELL + 2; i++) {
+        const int x = TEXT_X - 1 + i, y = TEXT_Y - 1 + j;
+        const bool beside = letter(x - 1, y) || letter(x + 1, y) || letter(x, y - 1) || letter(x, y + 1);
+        s->text[j][i] = letter(x, y) ? uint8_t(color::Light) : beside ? uint8_t(color::Dark) : CLEAR;
+      }
   }
 
   // Random points, smoothed until they are clouds. Its edges join.
@@ -155,23 +165,18 @@ struct Fire final : Effect {
         const int l = level[heat[x]];
         out[0] = out[1] = uint8_t(BASE + (l >> 4) + ((l & 15) > threshold[x & 3]));
       }
-      if (y >= TEXT_Y - 1 && y <= TEXT_Y + TEXT_H * CELL) text_row(row, y);
+      if (y >= TEXT_Y - 1 && y <= TEXT_Y + TEXT_H * CELL) {
+        const uint8_t* text = s->text[y - TEXT_Y + 1];
+        out = row + 2 * (TEXT_X - 1);
+        for (int x = 0; x < TEXT_W * CELL + 2; x++, out += 2)
+          if (text[x] != CLEAR) out[0] = out[1] = text[x];
+      }
       for (const Spark& p : s->sparks) {
         const int up = y - (p.y >> 4), x = p.x >> 4;
         if (!p.life || up < 0 || up > 1 || x < 0 || x > CW - 2) continue;
         memset(row + 2 * x, p.life > 40 ? color::Yellow : p.life > 15 ? color::Orange : color::Forest, p.life > 25 ? 4 : 2);
       }
       memcpy(row + W, row, W);
-    }
-  }
-
-  void text_row(uint8_t* row, int y) const {
-    for (int x = TEXT_X - 1; x <= TEXT_X + TEXT_W * CELL; x++) {
-      uint8_t c;
-      if (letter(x, y)) c = color::Light;
-      else if (letter(x - 1, y) || letter(x + 1, y) || letter(x, y - 1) || letter(x, y + 1)) c = color::Dark;
-      else continue;
-      row[2 * x] = row[2 * x + 1] = c;
     }
   }
 } fire;

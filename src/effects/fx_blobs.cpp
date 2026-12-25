@@ -1,8 +1,9 @@
 // Metaballs as the style guide's blobs: green and pink ones with a thick outline, which merge and
 // split, contour lines around them like on a map, and faces on the big ones.
-// Per pixel inside a ball's reach: one table lookup and three additions, for one to three balls.
+// The field is smooth, so it's summed for one pixel in four (a table lookup and three additions
+// for each ball in reach) and blended for the others, but edges and outlines have full resolution.
 // The outline comes from masks with a bit per pixel, 32 pixels at a time. Where green and pink
-// meet, a multiplication decides which of them a pixel gets.
+// meet, a multiplication for each pair of pixels decides which of them it gets.
 #include <cstring>
 
 #include "core/effect.h"
@@ -12,10 +13,11 @@
 namespace {
 
 constexpr int BASE = color::FirstFree;
-constexpr int HALO = BASE;       // 8 colors for contour lines, from far to near
+constexpr int HALO = BASE;       // colors for contour lines, from far to near
 constexpr int BALLS = 7;
 constexpr int FACES = 3;         // the first balls are the largest, and have faces
 constexpr int INSIDE = 96;       // the field at the edge of a blob, 256 in the middle of a ball
+constexpr int BANDS = INSIDE / 16;
 constexpr int PEN = 4;           // the outline's thickness
 constexpr int WORDS = W / 32;
 
@@ -25,11 +27,20 @@ struct Ball {
   int scale;   // makes (distance / reach)^2 a table index, 16.16
 };
 
+constexpr int RING = 2 * PEN + 1;     // rows around the one that is drawn
+constexpr int REACHES = 3;            // half widths of the pen's rows: 1, 3 and 4
+
+struct Row {
+  uint32_t mask[WORDS];               // which pixels are inside
+  uint32_t worn[REACHES][WORDS];      // the same without what is within 1, 3 or 4 of the edge
+  bool empty[WORDS];                  // no ball reaches these pixels
+  uint8_t bands[W];                   // outside: which contour band. Inside: the color
+};
+
 struct State {
-  uint8_t falloff[257];          // of the squared distance
-  uint16_t field[2][W];          // of the green balls and the pink ones
-  uint32_t mask[2 * PEN + 1][WORDS];  // a ring of rows: which pixels are inside
-  uint8_t bands[2 * PEN + 1][W];      // outside: which contour band. Inside: the color
+  uint8_t falloff[257];               // of the squared distance
+  uint32_t field[2][W / 2 + 1];       // every other pixel of two even rows, the pink balls' << 16
+  Row rows[RING];
   Ball balls[BALLS];
 };
 
@@ -54,7 +65,7 @@ struct Blobs final : Effect {
     s = ctx.arena.make<State>();
     for (int i = 0; i < 256; i++) s->falloff[i] = uint8_t((255 - i) * (255 - i) / 255);  // (1 - d^2 / R^2)^2
     const uint32_t dark = FIXED_RGB[color::Dark], forest = FIXED_RGB[color::Forest];
-    pal.gradient(HALO, HALO + 7, mix_rgb(dark, forest, 110), mix_rgb(forest, FIXED_RGB[color::Green], 160));
+    pal.gradient(HALO, HALO + BANDS - 1, mix_rgb(dark, forest, 110), mix_rgb(forest, FIXED_RGB[color::Green], 160));
   }
 
   void place(uint32_t t) {
@@ -69,55 +80,84 @@ struct Blobs final : Effect {
     }
   }
 
-  // The field of a row below the canvas is needed too, for the outline of the last rows.
-  void sample(int y) {
-    memset(s->field, 0, sizeof s->field);
+  // Sums the field for an even row, at every other pixel.
+  void sum(int y, uint32_t* field) {
+    memset(field, 0, sizeof s->field[0]);
     for (int n = 0; n < BALLS; n++) {
       const Ball& b = s->balls[n];
-      uint16_t* field = s->field[ORBITS[n].pink];
+      const int shift = ORBITS[n].pink ? 16 : 0;
       const int dy = y - b.y;
       const int rest = b.reach * b.reach - dy * dy;
       if (rest <= 0) continue;
       const int half = int(isqrt(uint32_t(rest)));
-      const int x0 = b.x - half < 0 ? 0 : b.x - half, x1 = b.x + half >= W ? W - 1 : b.x + half;
-      int d = ((x0 - b.x) * (x0 - b.x) + dy * dy) * b.scale, step = (2 * (x0 - b.x) + 1) * b.scale;
+      const int x0 = b.x - half < 0 ? 0 : (b.x - half + 1) / 2, x1 = b.x + half > W ? W / 2 : (b.x + half) / 2;
+      const int from = 2 * x0 - b.x;
+      int d = (from * from + dy * dy) * b.scale, step = 4 * (from + 1) * b.scale;
+      const int more = 8 * b.scale;
       for (int x = x0; x <= x1; x++) {
-        field[x] = uint16_t(field[x] + s->falloff[d >> 16]);
-        d += step, step += 2 * b.scale;
+        field[x] += uint32_t(s->falloff[d >> 16]) << shift;
+        d += step, step += more;
       }
     }
-    uint32_t* mask = s->mask[y % (2 * PEN + 1)];
-    uint8_t* bands = s->bands[y % (2 * PEN + 1)];
+  }
+
+  // Works out row y, for y = 0, 1, 2 and so on. The outline of the last rows needs some below them.
+  void sample(int y) {
+    if (y == 0) sum(0, s->field[1]);
+    if (y % 2 == 0) {
+      memcpy(s->field[0], s->field[1], sizeof s->field[0]);
+      sum(y + 2, s->field[1]);
+    }
+    const uint32_t* here = s->field[0];
+    const uint32_t* next = s->field[y & 1];
+    auto at = [&](int i) { return (here[i] + next[i]) >> 1 & 0x7FFF7FFF; };
+    Row& row = s->rows[y % RING];
     const uint8_t* threshold = BAYER4[y >> 1 & 3];
+    uint32_t v = at(0);
     for (int w = 0; w < WORDS; w++) {
       uint32_t bits = 0;
-      for (int i = 0; i < 32; i++) {
-        const int x = w * 32 + i;
-        const int green = s->field[0][x], pink = s->field[1][x], f = green + pink;
-        const bool in = f >= INSIDE;
-        bits = bits << 1 | in;
-        // Dithered where pink is 3/8 to 5/8 of the field.
-        if (in) bands[x] = pink * 64 > f * (25 + threshold[x >> 1 & 3]) ? color::Pink : color::Green;
-        else bands[x] = uint8_t(f >> 4);
+      uint8_t* band = row.bands + w * 32;
+      uint32_t any = v;
+      for (int i = 1; i <= 16; i++) any |= here[w * 16 + i] | next[w * 16 + i];
+      row.empty[w] = !any;
+      if (!any) {
+        memset(band, 0, 32);
+        row.mask[w] = 0;
+        continue;
       }
-      mask[w] = bits;
+      for (int i = 0; i < 16; i++, band += 2) {
+        const uint32_t to = at(w * 16 + i + 1);
+        const uint32_t f = (v & 0xFFFF) + (v >> 16), g = (f + (to & 0xFFFF) + (to >> 16)) >> 1;  // two pixels
+        bits <<= 2;
+        band[0] = uint8_t(f >> 4), band[1] = uint8_t(g >> 4);
+        if (f >= INSIDE || g >= INSIDE) {
+          // Dithered where pink is 3/8 to 5/8 of the field.
+          const uint8_t c = (v >> 16) * 64 > f * (25u + threshold[i & 3]) ? color::Pink : color::Green;
+          if (f >= INSIDE) bits |= 2, band[0] = c;
+          if (g >= INSIDE) bits |= 1, band[1] = c;
+        }
+        v = to;
+      }
+      row.mask[w] = bits;
+    }
+    for (int w = 0; w < WORDS; w++) {
+      const uint32_t* m = row.mask;
+      const uint32_t before = w ? m[w - 1] : ~0u, bits = m[w], after = w + 1 < WORDS ? m[w + 1] : ~0u;
+      uint32_t all = bits;
+      for (int i = 1; i <= 4; i++) {
+        if (all) all &= (bits >> i | before << (32 - i)) & (bits << i | after >> (32 - i));
+        if (i != 2) row.worn[i == 1 ? 0 : i - 2][w] = all;
+      }
     }
   }
 
   // The pixels of row y that are inside, and more than the pen's radius away from the edge.
-  void erode(int y, uint32_t* out) const {
-    static constexpr uint8_t HALF[PEN + 1] = {4, 4, 3, 3, 1};  // of a disc's rows
+  void wear(int y, uint32_t* out) const {
+    static constexpr uint8_t REACH[PEN + 1] = {2, 2, 1, 1, 0};  // of the rows of a disc
     for (int w = 0; w < WORDS; w++) out[w] = ~0u;
-    for (int k = -PEN; k <= PEN; k++) {
-      if (y + k < 0) continue;
-      const uint32_t* m = s->mask[(y + k) % (2 * PEN + 1)];
-      const int half = HALF[k < 0 ? -k : k];
-      for (int w = 0; w < WORDS; w++) {
-        const uint32_t before = w ? m[w - 1] : ~0u, here = m[w], after = w + 1 < WORDS ? m[w + 1] : ~0u;
-        uint32_t all = here;
-        for (int i = 1; i <= half; i++) all &= (here >> i | before << (32 - i)) & (here << i | after >> (32 - i));
-        out[w] &= all;
-      }
+    for (int k = y < PEN ? -y : -PEN; k <= PEN; k++) {
+      const uint32_t* worn = s->rows[(y + k) % RING].worn[REACH[k < 0 ? -k : k]];
+      for (int w = 0; w < WORDS; w++) out[w] &= worn[w];
     }
   }
 
@@ -128,24 +168,31 @@ struct Blobs final : Effect {
     uint32_t inner[WORDS];
     for (int y = 0; y < H; y++) {
       sample(y + PEN);
-      erode(y, inner);
-      const uint32_t* mask = s->mask[y % (2 * PEN + 1)];
-      const uint8_t* bands = s->bands[y % (2 * PEN + 1)];
-      const uint8_t* below = s->bands[(y + 1) % (2 * PEN + 1)];
+      wear(y, inner);
+      const Row& here = s->rows[y % RING];
+      const Row& below = s->rows[(y + 1) % RING];
       uint8_t* row = canvas.row(y);
       for (int w = 0; w < WORDS; w++) {
-        const uint32_t in = mask[w], deep = inner[w];
+        const uint32_t in = here.mask[w], deep = inner[w];
+        const uint8_t* band = here.bands + w * 32;
+        const uint8_t* under = below.bands + w * 32;
         uint8_t* out = row + w * 32;
         if (deep == ~0u) {
-          memcpy(out, bands + w * 32, 32);
+          memcpy(out, band, 32);
           continue;
         }
-        for (int i = 0; i < 32; i++) {
-          const uint32_t bit = 0x80000000u >> i;
-          const int x = w * 32 + i, b = bands[x];
+        if (here.empty[w] && below.empty[w]) {
+          memset(out, color::Dark, 32);
+          continue;
+        }
+        int before = w ? band[-1] : band[0];
+        uint32_t bit = 0x80000000u;
+        for (int i = 0; i < 32; i++, bit >>= 1) {
+          const int b = band[i];
           if (deep & bit) out[i] = uint8_t(b);
           else if (in & bit) out[i] = color::Light;
-          else out[i] = b != below[x] || (x && b != bands[x - 1]) ? uint8_t(HALO + (b > 7 ? 7 : b)) : uint8_t(color::Dark);
+          else out[i] = (b == under[i] && (b == before || !b)) ? uint8_t(color::Dark) : uint8_t(HALO + b);
+          before = b;
         }
       }
     }
