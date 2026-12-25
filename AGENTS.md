@@ -48,7 +48,7 @@ Includes start at `src`: `#include "core/effect.h"`. `make` picks up new `.cpp` 
 
 ## Write an effect
 
-Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>)` to `registry.cpp`. `duration_ms()` sets how long it plays (20 seconds by default). Look at a contact sheet, at a frame at 100% and enlarged, then run `make test`.
+Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>)` to `registry.cpp`. `duration_ms()` sets how long it plays (20 seconds by default). `src/effects/dither.h` has the thresholds for ordered dithering, which suits the style better than smooth blends. Look at a contact sheet, at a frame at 100% and enlarged, then run `make test`.
 
 ## A screen over the effects
 
