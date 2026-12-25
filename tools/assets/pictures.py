@@ -17,6 +17,7 @@ ERASE = 0
 NEAREST = {
     "#dfeed5": LIGHT, "#ebedf0": LIGHT, "#031202": DARK, "#001300": DARK, "#000000": DARK, "#75b54b": GREEN,
     "#75b44b": GREEN, "#eb6f83": CORAL, "#ea6f82": CORAL, "#f28931": ORANGE, "#fab93e": YELLOW,
+    "#eb5d9d": PINK, "#999fcd": LAVENDER,
 }  # fmt: skip
 
 
@@ -304,4 +305,85 @@ def citizens(read):
                 f"Citizen {key}", f'{{"{name.lower()}", {image}, {key.lower()}_eyes, {len(eyes)}}}', 20, f"{f.w} x {f.h}"
             )
             p.shown.append(("Citizen", key, f.w, f.h, p.module.bytes - before, ""))
+    return p
+
+
+# ------------------------------------------------------------------------------------------ Icons
+
+# The guide has keys but no lock: this one has the same flat, square lines as its short key.
+LOCK = b"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 80"><g>
+<path fill="#75b54b" d="M10,34V10L20,0H44L54,10V34H44V14L40,10H24L20,14V34Z"/>
+<path fill="#75b54b" fill-rule="evenodd" d="M0,34H64V80H0Z M27,46V56H29V68H35V56H37V46Z"/></g></svg>"""
+
+
+@dataclass
+class IconSpec:
+    file: str
+    sizes: tuple  # heights, or widths when wide
+    change: dict = None
+    shapes: list = None  # only these
+    wide: bool = False
+    turn: int = 0  # quarter turns to the left
+    snap: bool = True
+    paper: float = 1.0
+
+
+# One color: every shape is ink but the ones changed to ERASE - 1.
+BITMAPS = {
+    "CHAOSKNOTEN": IconSpec("Icons_Deco/Chaosknoten", (200, 96, 48), snap=False),
+    "BLINKENROCKET": IconSpec("Boxes/Box_Blinken", (96, 48), change={0: None}),
+    "LOCK": IconSpec("", (96, 48, 24)),
+    "KEY": IconSpec("Icons_Deco/Icon_KeyShort", (128, 64, 32), wide=True),
+    "PHONE": IconSpec("Boxes/Box_BTX", (132, 66, 44, 22), change={0: None}),
+    "KEYBOARD": IconSpec("Boxes/Box_Keyboard", (240, 120), turn=-1),
+    "MATE": IconSpec("Boxes/Box_Mate", (200, 96, 64), change={0: None}, paper=0.8),
+    "TROJAN": IconSpec("Boxes/Box_Trojan", (240, 120, 60), change={0: None, 8: ERASE - 1}, wide=True),
+    "BITSPIDER": IconSpec("Icons_Deco/Icon_Bitspider", (96, 48)),
+    "STAR": IconSpec("Icons_Deco/Star", (48, 24)),
+    "SWIRL": IconSpec("Icons_Deco/Icon_Swirl", (48,), snap=False),
+    "ARROW": IconSpec("Icons_Deco/Arrow", (48, 24), wide=True),
+    "TICKS": IconSpec("Icons_Deco/Lines0", (96,)),
+}
+IMAGES = {
+    # The boxed rocket, light, with its flame in orange: exchange that color to make it flicker.
+    "ROCKET": IconSpec("Boxes/Box_Fairydust", (200, 96, 48), change={0: None, 1: ORANGE}, snap=False),
+    "ROCKET_BADGE": IconSpec("Icons_Deco/Fairydust", (96, 48), snap=False),
+    "CAT": IconSpec("Icons_Deco/Icon_Cat", (64,), wide=True, paper=0.9),
+    "HELLO": IconSpec("Icons_Deco/Icon_HelloThere", (128, 64), wide=True, snap=False),
+    "SMILEY": IconSpec("Icons_Deco/Icon_Smiley", (48,), snap=False),
+    "TV": IconSpec("Icons_Deco/Icon_TV", (64,)),
+    "USB": IconSpec("Icons_Deco/Icon_USB", (48,)),
+    "CHAOSPOST": IconSpec("Icons_Deco/Chaospost", (128, 64), wide=True, snap=False),
+}
+
+
+def heart(svg, step_x, step_y, w, h):
+    """The Blinkenheart on a grid of whole pixels: every window is w x h."""
+    windows = [svg.bounds(only(svg, {i: 1}))[:2] for i in range(len(svg.fills))]
+    cells = {(round(x / 9.9), round(y / 15.6)) for x, y in windows}
+    assert len(cells) == len(windows)
+    m = np.zeros((7 * step_y + h, 12 * step_x + w), bool)
+    for x, y in cells:
+        m[y * step_y : y * step_y + h, x * step_x : x * step_x + w] = True
+    return m
+
+
+def icons(read):
+    p = Pictures("icons", "Icons and decorations. CC0, from the 40C3 style guide.")
+    windows = Svg(read("Assets/Icons_Deco/Icon_Blinkenheart.svg"))
+    for size, *grid in ((168, 14, 22, 10, 14), (84, 7, 11, 5, 7), (46, 4, 6, 3, 4)):
+        p.bitmap(f"BLINKENHEART_{size}", heart(windows, *grid))
+    for name, spec in {**BITMAPS, **IMAGES}.items():
+        svg = Svg(read(f"Assets/{spec.file}.svg") if spec.file else LOCK)
+        paint = painted(svg, spec.change)
+        if name in BITMAPS:
+            paint = [min(v, 1) if v is not None else None for v in paint]
+        for size in spec.sizes:
+            f = fit(svg, paint, **{"width" if spec.wide else "height": size}, snap=spec.snap)
+            a, _, _ = crop(pick(cover(svg, paint, f), paper=spec.paper))
+            a = np.rot90(a, spec.turn)
+            if name in BITMAPS:
+                p.bitmap(f"{name}_{size}", a > 0)
+            else:
+                p.image(f"{name}_{size}", a)
     return p

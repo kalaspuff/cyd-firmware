@@ -14,6 +14,7 @@
 """Turns the 40C3 style guide into src/assets: fonts, logos, citizens, icons, tiles, outlines.
 
     tools/assets/build.py                  # rebuild src/assets
+    tools/assets/build.py --only icons     # just one group
     tools/assets/build.py --check          # fail if src/assets isn't what this makes
     tools/assets/build.py --sheets build/sheets   # contact sheets, drawn by the C++ itself
 
@@ -33,7 +34,9 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import fonts
+import outlines
 import pictures
+import tiles
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -69,7 +72,8 @@ def make(job):
     maker, path = job
     guide = zipfile.ZipFile(path)
     if maker is not fonts.build:
-        return maker(guide.read).module
+        made = maker(guide.read)
+        return getattr(made, "module", made)
     with tempfile.TemporaryDirectory() as t:
         for name in guide.namelist():
             if name.startswith("fonts/") and name.endswith(".ttf"):
@@ -77,12 +81,15 @@ def make(job):
         return fonts.build(Path(t))[0]
 
 
-MAKERS = [fonts.build, pictures.logos, pictures.citizens]
+MAKERS = {
+    "fonts": fonts.build, "citizens": pictures.citizens, "logos": pictures.logos,
+    "icons": pictures.icons, "outlines": outlines.build, "tiles": tiles.build,
+}  # fmt: skip
 
 
-def build(guide, out):
+def build(guide, out, groups):
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
-        modules = list(pool.map(make, [(m, guide.filename) for m in MAKERS]))
+        modules = list(pool.map(make, [(m, guide.filename) for name, m in MAKERS.items() if name in groups]))
     for m in modules:
         m.write(out)
         print(f"{m.name:10} {m.bytes:7} bytes")
@@ -106,15 +113,16 @@ def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("--source", type=Path, help="the style guide's zip, instead of downloading it")
     args.add_argument("--check", action="store_true", help="change nothing, and fail when src/assets is out of date")
+    args.add_argument("--only", nargs="+", choices=MAKERS, help="just these groups")
     args.add_argument("--sheets", type=Path, metavar="DIR", help="only draw the contact sheets of src/assets, as PNG")
     args = args.parse_args()
     if args.sheets:
         return sheets(args.sheets)
     guide = style_guide(args.source)
     if not args.check:
-        return build(guide, OUT)
+        return build(guide, OUT, args.only or MAKERS)
     with tempfile.TemporaryDirectory() as t:
-        build(guide, Path(t))
+        build(guide, Path(t), args.only or MAKERS)
         stale = [p.name for p in Path(t).iterdir() if not (OUT / p.name).exists() or not filecmp.cmp(p, OUT / p.name, False)]
     if stale:
         sys.exit(f"Out of date: {', '.join(sorted(stale))}. Run tools/assets/build.py.")
