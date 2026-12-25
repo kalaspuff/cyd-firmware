@@ -71,6 +71,7 @@ struct Warp final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "warp"; }
+  Group group() const override { return Group::Flight; }
   bool races_beam() const override { return true; }
   static uint32_t length(const Thing& thing) { return COME_MS + thing.stay_ms + PASS_MS; }
   uint32_t duration_ms() const override {

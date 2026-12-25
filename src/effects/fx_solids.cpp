@@ -92,6 +92,7 @@ struct Solids final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "solids"; }
+  Group group() const override { return Group::Solids; }
   bool races_beam() const override { return true; }
   uint32_t duration_ms() const override { return 4 * STEP_MS + 1800; }
 
