@@ -21,7 +21,7 @@ namespace {
 
 constexpr int HEADER = 28;                 // the height of the bar on top
 constexpr int ROW = (H - 30) / schedule::kRooms;
-constexpr int CLOCK_X = 194, CLOCK_W = 76, CLOSE_X = 274;
+constexpr int CLOCK_X = 186, CLOCK_W = 88, CLOSE_X = 276;
 constexpr int TAG_W = 78, TITLE_X = 83, TITLE_W = W - 6 - TITLE_X;
 
 // A long title shows its beginning for longer than the rest.
@@ -31,6 +31,10 @@ constexpr uint32_t PRESS_MS = 160;
 // Each hall's color, the same everywhere. Orange is for a time that may be wrong.
 constexpr uint8_t HALL_COLOR[schedule::kRooms] = {color::Green, color::Yellow, color::Pink, color::Teal, color::Lavender};
 constexpr uint8_t WARNING = color::Orange;
+// The flag for talks in German: two colors of its own, black, and a light border.
+constexpr uint8_t FLAG_RED = color::FirstFree, FLAG_GOLD = FLAG_RED + 1;
+constexpr int FLAG_W = 17, FLAG_H = 11, FLAG_GAP = 5;
+
 constexpr int FIRST_DAY = 27, LAST_DAY = 30;
 
 std::atomic<const schedule::Schedule*> given{nullptr};
@@ -64,6 +68,7 @@ Text span(uint32_t now, uint32_t then) {
   if (minutes < 100) return format("%d min", int(minutes));
   if (minutes < 600 && minutes % 60) return format("%d h %02d", int(minutes / 60), int(minutes % 60));
   if (minutes < 48 * 60) return format("%d h", int((minutes + 30) / 60));
+  if (minutes >= 99 * 1440) return format("a while");  // the clock is far off
   return format("%d days", int((minutes + 720) / 1440));
 }
 
@@ -84,6 +89,8 @@ void draw_between(Canvas& canvas, const Font& font, int x, int y, const TextLine
   if (line.tail == TextLine::Hyphen) glyph(font.find('-'));
   if (line.tail == TextLine::Ellipsis) glyph(font.find(0x2026));
 }
+
+bool german(const Talk& t) { return t.language == "de"; }
 
 void copy(char (&to)[schedule::kMaxText + 1], std::string_view from) {
   const size_t n = from.size() < sizeof to ? from.size() : sizeof to - 1;
@@ -118,10 +125,9 @@ void gauge(Canvas& canvas, int x, int y, int w, int h, uint8_t c, int filled) {
   }
 }
 
-// Whether a hall is between two days rather than in a break.
-bool at_night(const schedule::Schedule& s, Room room, const NowNext& at) {
-  return at.phase == Phase::Gap && schedule::hamburg_time(s.talk(room, at.next - 1).start).congress_day !=
-                                       schedule::hamburg_time(s.talk(room, at.next).start).congress_day;
+// "15:15", or "Mon 11:00" when that isn't today.
+Text when(uint32_t now, uint32_t then) {
+  return day_number(then) == day_number(now) ? clock_text(then) : format("%s %s", weekday(then), clock_text(then).s);
 }
 
 int part(const Talk& t, uint32_t now, int of) {
@@ -134,12 +140,14 @@ void talks_use_schedule(const schedule::Schedule* s) { given = s; }
 
 // ------------------------------------------------------------------------------ What a tap does
 
-void TalksScreen::open(FrameCtx& ctx, Canvas&, Palette&, const WallTime& wall) {
+void TalksScreen::open(FrameCtx& ctx, Canvas&, Palette& pal, const WallTime& wall) {
   schedule_ = given;
   if (!schedule_) {
     if (!built_in_.count()) built_in_.open(schedule::kBuiltIn, schedule::kBuiltInSize);
     schedule_ = &built_in_;
   }
+  pal.set(FLAG_RED, 0xDD0000);
+  pal.set(FLAG_GOLD, 0xFFCC00);
   titles_ = ctx.arena.make<Title>(schedule::kRooms);
   wall_ = wall;
   t_ms_ = tapped_ms_ = 0;
@@ -242,21 +250,48 @@ void TalksScreen::back_button(int w) {
 
 void TalksScreen::clock_button(int x, int w) {
   const bool sure = wall_.trust == TimeTrust::Certain;
-  const uint8_t ink = sure ? color::Light : color::Dark;
   if (!sure) canvas_->rect(CLOCK_X, 0, CLOCK_W, HEADER, WARNING);
-  const Text t = clock_text(now_);
-  const int room = CLOCK_W - (sure ? 0 : 12);
-  label(CLOCK_X + (room - text_width(JERSEY_20, t.s)) / 2 + 1, 4, JERSEY_20, t.s, ink, room);
-  if (!sure) label(CLOCK_X + room - 2, 4, JERSEY_20, "?", ink, 14);
+  const Text t = format("%s%s", clock_text(now_).s, sure ? "" : "?");
+  const int right = CLOSE_X - (sure ? 8 : 2);
+  label(right - text_width(JERSEY_20, t.s), 4, JERSEY_20, t.s, sure ? color::Light : color::Dark, CLOCK_W - 1);
   zone(x, 0, w, HEADER + 2, Act::Clock);
 }
 
-// A title in the overview: one large line where it fits, or two small ones, which show all of most
+void TalksScreen::flag(int x, int y) {
+  canvas_->frame(x, y, FLAG_W, FLAG_H, color::Light);
+  canvas_->rect(x + 1, y + 1, FLAG_W - 2, 3, color::Black);
+  canvas_->rect(x + 1, y + 4, FLAG_W - 2, 3, FLAG_RED);
+  canvas_->rect(x + 1, y + 7, FLAG_W - 2, 3, FLAG_GOLD);
+}
+
+void TalksScreen::lay_out(Title& title, const Talk& talk, bool running) {
+  copy(title.text, talk.title);
+  constexpr int ROOM = TITLE_W - FLAG_W - FLAG_GAP;
+  title.font = running && text_width(JERSEY_20, title.text) <= (german(talk) ? ROOM : TITLE_W) ? &JERSEY_20 : &JERSEY_10;
+  const auto wrap = [&](int w) { return wrap_text(*title.font, title.text, w, title.lines, MAX_LINES); };
+  title.count = wrap(TITLE_W);
+  title.flag = Flag::None;
+  if (!german(talk) || !title.count) return;
+  if (title.count <= 2 && title.lines[title.count - 1].width <= ROOM) {
+    title.flag = Flag::Behind;
+  } else if (const int narrow = wrap(ROOM); (narrow + 1) / 2 == (title.count + 1) / 2) {
+    title.flag = Flag::Corner;
+    title.count = narrow;
+  } else {
+    title.flag = Flag::Tag;
+    title.count = wrap(TITLE_W);
+  }
+}
+
+// A title in the overview: one large line where a running talk's fits, or two small ones, which show all of most
 // titles. The rest of a longer one rolls in, two lines at a time, and each pair stands still for a while.
 void TalksScreen::draw_title(Title& title, int x, int y) {
   const Font& font = *title.font;
+  if (!title.count) return;  // it has only spaces
   if (title.count == 1) {
-    draw_text(*canvas_, font, x, line_y(font, &font == &JERSEY_20 ? y + 5 : y + 10), title.lines[0], color::Light);
+    const bool large = &font == &JERSEY_20;
+    const int end = draw_text(*canvas_, font, x, line_y(font, large ? y + 5 : y + 10), title.lines[0], color::Light);
+    if (title.flag == Flag::Behind) flag(end + FLAG_GAP, y + 10);
     return;
   }
   constexpr int PITCH = 13, WINDOW = 2 * PITCH;
@@ -275,6 +310,8 @@ void TalksScreen::draw_title(Title& title, int x, int y) {
     if (line < title.count && (i < 2 || rolled))
       draw_between(*canvas_, font, x, top + i * PITCH - rolled, title.lines[line], color::Light, y, y + WINDOW + 3);
   }
+  if (title.flag == Flag::Behind) flag(x + title.lines[1].width + FLAG_GAP, y + 3 + PITCH);
+  if (title.flag == Flag::Corner) flag(W - 6 - FLAG_W, y + 3);
   // Which part of the title this is.
   for (int i = 0; pages > 1 && i < pages; i++)
     canvas_->rect(W - 4, y + 3 + i * 24 / pages, 4, 24 / pages - 2, uint8_t(i == page ? color::Light : color::Forest));
@@ -290,13 +327,13 @@ void TalksScreen::halls() {
       const Talk t = schedule_->talk(Room(r), 0);
       if (t.start && (!first || t.start < first)) first = t.start;
     }
-    const Text left = now_ < first      ? format("Starts in %s", span(now_, first).s)
+    const Text left = now_ < first && first - now_ < 9 * 86400 ? format("Talks in %s", span(now_, first).s)
                       : h.congress_day ? format("%s %d \u00b7 Day %d", weekday(now_), h.day, h.congress_day)
                                         : format("%s %d", weekday(now_), h.day);
-    label(6, 4, JERSEY_20, left.s, color::Light, CLOCK_X - 10);
+    label(6, 4, JERSEY_20, left.s, color::Light, CLOCK_X);
   } else {
     canvas_->rect(0, 0, CLOCK_X, HEADER, WARNING);
-    label(6, 4, JERSEY_20, "Is it really", color::Dark, CLOCK_X - 10);
+    label(6, 4, JERSEY_20, "Is it really", color::Dark, CLOCK_X);
   }
   clock_button(0, CLOSE_X - 3);
   close_button();
@@ -310,57 +347,74 @@ void TalksScreen::hall_row(int r, int y) {
   const NowNext at = schedule_->at(room, now_);
   const bool running = at.phase == Phase::Running;
   const int main = running ? at.now : at.next;
-  const Talk talk = schedule_->talk(room, main), next = schedule_->talk(room, at.next);
+  const Talk talk = schedule_->talk(room, main);
   const char* about = wall_.trust == TimeTrust::Certain ? "" : "~";
 
-  // The hall's name, and below it how far along the talk is, or how long until the next.
-  canvas_->rect(0, y, TAG_W, 20, c);
+  Title& title = titles_[r];
+  if (title.talk != main || title.running != running) {
+    title.running = running;
+    title.talk = main;
+    title.since = t_ms_ + uint32_t(r) * 120;  // so that they don't all roll at once
+    lay_out(title, talk, running);
+  }
+
+  // The hall's name, and below it how far along the talk is, or how long until the next. The halls
+  // with a talk have a loud tag, the others a quiet one.
+  const bool flagged = main >= 0 && title.flag == Flag::Tag;
+  const Text time = flagged ? format("%s%s", about, span(now_, running ? talk.end : talk.start).s)
+                    : running ? format("%s%s%s", about, span(now_, talk.end).s, *about || talk.end - now_ > 99 * 60 ? "" : " left")
+                    : main >= 0 ? format("in %s%s", about, span(now_, talk.start).s)
+                                : format("\u2013");
+  if (running) canvas_->rect(0, y, TAG_W, 20, c);
   const char* name = schedule::room_name(room);
-  label((TAG_W - text_width(JERSEY_10, name)) / 2, y + 5, JERSEY_10, name, color::Dark, TAG_W - 4);
-  const Text time = running ? format("%s%s%s", about, span(now_, talk.end).s, *about || talk.end - now_ > 99 * 60 ? "" : " left")
-                    : main >= 0 ? format("%sin %s", about, span(now_, talk.start).s)
-                                : format("%s", at.phase == Phase::Over ? "over" : "empty");
-  label((TAG_W - text_width(JERSEY_10, time.s)) / 2, y + 25, JERSEY_10, time.s, c, TAG_W - 4);
-  gauge(*canvas_, 0, y + 20, TAG_W, ROW - 22, c, running ? part(talk, now_, TAG_W) : 0);
+  label((TAG_W - text_width(JERSEY_10, name)) / 2, y + 5, JERSEY_10, name, running ? uint8_t(color::Dark) : c, TAG_W - 4);
+  const int time_x = (TAG_W - text_width(JERSEY_10, time.s) - (flagged ? FLAG_W + FLAG_GAP : 0)) / 2;
+  const int time_end = label(time_x, y + 25, JERSEY_10, time.s, running ? c : uint8_t(color::Light), TAG_W - 4);
+  if (running) gauge(*canvas_, 0, y + 20, TAG_W, ROW - 22, c, part(talk, now_, TAG_W));
+  else canvas_->frame(0, y, TAG_W, ROW - 2, c);
+  if (flagged) flag(time_end + FLAG_GAP, y + 24);
   zone(0, y, W, ROW, Act::Hall, r);
 
   if (main < 0) {
-    label(TITLE_X, y + 10, JERSEY_10, at.phase == Phase::Over ? "That was the last talk" : "No talks here", color::Sage, TITLE_W);
-    if (at.phase == Phase::Over) label(TITLE_X, y + 30, JERSEY_10, "See you next year", c, TITLE_W);
+    label(TITLE_X, y + 10, JERSEY_10, "No more talks in English", color::Sage, TITLE_W);
+    const int count = schedule_->count(room);
+    if (count) label(TITLE_X, y + 30, JERSEY_10, format("The last one was %s", when(now_, schedule_->talk(room, count - 1).start).s).s, c, TITLE_W);
     return;
-  }
-  Title& title = titles_[r];
-  if (title.talk != main) {
-    title.talk = main;
-    title.since = t_ms_ + uint32_t(r) * 120;  // so that they don't all roll at once
-    copy(title.text, talk.title);
-    title.font = text_width(JERSEY_20, title.text) <= TITLE_W ? &JERSEY_20 : &JERSEY_10;
-    title.count = wrap_text(*title.font, title.text, TITLE_W, title.lines, MAX_LINES);
   }
   draw_title(title, TITLE_X, y);
 
-  if (running && at.next >= 0) {
-    // What comes next: when, and what.
-    const bool today = day_number(next.start) == day_number(now_) || next.start - now_ < 6 * 3600;
-    const Text when = today ? clock_text(next.start) : format("%s %s", weekday(next.start), clock_text(next.start).s);
-    const int x = label(TITLE_X, y + 30, JERSEY_10, when.s, c, TITLE_W) + 5;
-    one_line(*canvas_, JERSEY_10, x, y + 30, W - x, next.title, color::Sage);
-  } else if (running) {
-    label(TITLE_X, y + 30, JERSEY_10, "The last talk here", c, TITLE_W);
+  // The schedule leaves out most talks in German, so a hall without one from it isn't free.
+  if (!running) {
+    label(TITLE_X, y + 30, JERSEY_10, format("No English talk, next %s", when(now_, talk.start).s).s, c, TITLE_W);
+  } else if (at.next < 0) {
+    label(TITLE_X, y + 30, JERSEY_10, german(talk) ? "The last one here" : "Last English talk here", c, TITLE_W);
   } else {
-    const bool today = day_number(next.start) == day_number(now_);
-    const Text when = today ? clock_text(next.start) : format("%s %s", weekday(next.start), clock_text(next.start).s);
-    const char* what = at.phase == Phase::Before ? "First talk" : at_night(*schedule_, room, at) ? "No talks until" : "Break until";
-    label(TITLE_X, y + 30, JERSEY_10, format("%s %s", what, when.s).s, c, TITLE_W);
+    const Talk next = schedule_->talk(room, at.next);
+    const Text start = when(now_, next.start);
+    int x = TITLE_X + text_width(JERSEY_10, start.s) + 5;
+    char s[schedule::kMaxText + 1];
+    copy(s, next.title);
+    bool with_time = true;
+    if (german(next)) {
+      // Where the title fits only without the flag, the flag takes turns with the time.
+      const int w = text_width(JERSEY_10, s);
+      const bool turns = w <= W - x && w > W - x - FLAG_W - FLAG_GAP;
+      with_time = !turns || t_ms_ % 4000 < 2500;
+      if (!turns) flag(x, y + 30), x += FLAG_W + FLAG_GAP;
+      else if (!with_time) flag(TITLE_X, y + 30);
+    }
+    if (with_time) label(TITLE_X, y + 30, JERSEY_10, start.s, c, TITLE_W);
+    one_line(*canvas_, JERSEY_10, x, y + 30, W - x, next.title, color::Sage);
   }
 }
 
 void TalksScreen::all_over() {
   draw(*canvas_, MONA_200, 0, 34, 60, 0, t_ms_ % 4000 < 150 ? 100 : 0);
-  label(186, 80, JERSEY_30, "That's", color::Green, W - 186);
-  label(186, 122, JERSEY_30, "it!", color::Green, W - 186);
-  label(186, 180, JERSEY_20, "See you", color::Light, W - 186);
-  label(186, 206, JERSEY_20, "next year", color::Light, W - 186);
+  label(186, 70, JERSEY_30, "That's", color::Green, W - 186);
+  label(186, 112, JERSEY_30, "it!", color::Green, W - 186);
+  label(186, 166, JERSEY_20, "No more", color::Light, W - 186);
+  label(186, 190, JERSEY_20, "talks in", color::Light, W - 186);
+  label(186, 214, JERSEY_20, "English", color::Light, W - 186);
 }
 
 // -------------------------------------------------------------------------------------- One hall
@@ -370,7 +424,7 @@ void TalksScreen::hall() {
   const uint8_t c = HALL_COLOR[r];
   back_button(CLOCK_X - 2);
   canvas_->rect(44, 0, CLOCK_X - 48, HEADER, c);
-  label(52, 4, JERSEY_20, schedule::room_name(room_), color::Dark, CLOCK_X - 60);
+  label(52, 4, JERSEY_20, schedule::room_name(room_), color::Dark, CLOCK_X - 56);
   clock_button(CLOCK_X - 2, CLOSE_X - 1 - CLOCK_X);
   close_button();
 
@@ -379,9 +433,10 @@ void TalksScreen::hall() {
   if (picked_ >= 0 && (current < 0 || picked_ <= current)) picked_ = -1;  // time has caught up with it
   shown_ = picked_ >= 0 ? picked_ : current;
   if (shown_ < 0) {
-    const bool over = at.phase == Phase::Over;
-    label(6, 90, JERSEY_40, over ? "That's it!" : "No talks", c, W - 12);
-    if (over) label(6, 150, JERSEY_20, "See you next year", color::Light, W - 12);
+    label(6, 76, JERSEY_30, "No more talks", c, W - 12);
+    label(6, 116, JERSEY_30, "in English here", c, W - 12);
+    const int talks = schedule_->count(room_);
+    if (talks) label(6, 170, JERSEY_20, format("The last was %s", when(now_, schedule_->talk(room_, talks - 1).start).s).s, color::Light, W - 12);
     return;
   }
   const int later = shown_ + 1 > at.next ? shown_ + 1 : at.next;
@@ -394,60 +449,72 @@ void TalksScreen::hall() {
   if (rows > 3) rows = 3;
   if (rows > count) rows = count;
   if (rows <= 0) {
-    if (!count && H - y >= 20) label(6, H - 14, JERSEY_10, "The last talk here", c, W - 12);
+    if (!count && H - y >= 20) label(6, H - 14, JERSEY_10, german(schedule_->talk(room_, shown_)) ? "The last one here" : "Last English talk here", c, W - 12);
     return;
   }
   int h = (H - y) / rows;
   if (h > 40) h = 40;
   y = H - rows * h;
   for (int i = 0; i < rows; i++, y += h) {
-    const Talk t = schedule_->talk(room_, later + i);
-    canvas_->hline(0, y, W, c);
-    const int top = y + (h - 20) / 2 + 1;
-    label(6, top, JERSEY_20, clock_text(t.start).s, c, 66);
-    int x = 76;
-    if (day_number(t.start) != day_number(now_)) x = label(x, top + 5, JERSEY_10, weekday(t.start), c, 30) + 6;
-    char s[schedule::kMaxText + 1];
-    copy(s, t.title);
-    TextLine lines[2];
-    const int n = wrap_text(JERSEY_10, s, W - 4 - x, lines, 2);
-    for (int k = 0; k < n; k++)
-      draw_text(*canvas_, JERSEY_10, x, line_y(JERSEY_10, y + (h - n * 14 + 4) / 2 + k * 14 + 1), lines[k], color::Light);
+    list_row(schedule_->talk(room_, later + i), y, h);
     zone(0, y, W, h, Act::Talk, later + i);
   }
+}
+
+void TalksScreen::list_row(const Talk& talk, int y, int h) {
+  const uint8_t c = HALL_COLOR[int(room_)];
+  canvas_->hline(0, y, W, c);
+  const int middle = y + h / 2 + 1;
+  int x = 80;
+  if (day_number(talk.start) != day_number(now_)) x = label(x, middle - 5, JERSEY_10, weekday(talk.start), c, 30) + 6;
+  char s[schedule::kMaxText + 1];
+  copy(s, talk.title);
+  TextLine lines[2];
+  const int w = W - 4 - x, room = w - FLAG_W - FLAG_GAP;
+  int n = wrap_text(JERSEY_10, s, w, lines, 2);
+  bool below = false;  // the flag, under a smaller time
+  const auto top = [&](int line) { return middle + 2 - n * 7 + line * 14; };
+  if (n && german(talk)) {
+    const bool cut = lines[n - 1].tail == TextLine::Ellipsis;
+    if (lines[n - 1].width <= room) {
+      flag(x + lines[n - 1].width + FLAG_GAP, top(n - 1));
+    } else {
+      n = wrap_text(JERSEY_10, s, room, lines, 2);
+      below = !cut && lines[n - 1].tail == TextLine::Ellipsis;
+      if (below) n = wrap_text(JERSEY_10, s, w, lines, 2);
+      else flag(W - 4 - FLAG_W, top(0));
+    }
+  }
+  const Text start = clock_text(talk.start);
+  if (below) label(6, middle - 12, JERSEY_10, start.s, c, 70), flag(6, middle + 1);
+  else label(6, middle - 10, JERSEY_20, start.s, c, 70);
+  for (int i = 0; i < n; i++) draw_text(*canvas_, JERSEY_10, x, line_y(JERSEY_10, top(i)), lines[i], color::Light);
 }
 
 // One talk in full. Returns where the space below it begins.
 int TalksScreen::hall_talk(const Talk& talk, int later) {
   const uint8_t c = HALL_COLOR[int(room_)];
   const bool running = now_ >= talk.start && now_ < talk.end;
-  const NowNext at = schedule_->at(room_, now_);
-  const bool on_break = at.phase == Phase::Gap && !at_night(*schedule_, room_, at);
   const char* about = wall_.trust == TimeTrust::Certain ? "" : "~";
 
-  // Now or later, from when to when, the language, and how long.
+  // Now or later, from when to when, and how long.
   int y = 34;
   const bool other_day = day_number(talk.start) != day_number(now_);
-  const char* state = running ? "NOW" : other_day ? weekday(talk.start) : picked_ >= 0 ? "LATER" : on_break ? "BREAK" : "NEXT";
+  const char* state = running ? "NOW" : other_day ? weekday(talk.start) : picked_ >= 0 ? "LATER" : "NEXT";
   const int state_w = text_width(JERSEY_10, state) + 10;
   canvas_->rect(6, y, state_w, 20, c);
   label(11, y + 5, JERSEY_10, state, color::Dark, 60);
-  int x = label(6 + state_w + 7, y, JERSEY_20, format("%s\u2013%s", clock_text(talk.start).s, clock_text(talk.end).s).s, c, 150) + 5;
-  if (!talk.language.empty()) {
-    char lang[3] = {char(talk.language[0] - 32), char(talk.language[1] - 32), 0};
-    const int w = text_width(JERSEY_10, lang) + 7;
-    canvas_->frame(x, y + 1, w, 18, color::Light);
-    label(x + 4, y + 5, JERSEY_10, lang, color::Light, 20);
-    x += w + 5;
-  }
-  const Text time = running ? format("%s%s%s", about, span(now_, talk.end).s, *about ? "" : " left") : format("%sin %s", about, span(now_, talk.start).s);
-  label(W - 6 - text_width(JERSEY_10, time.s), y + 5, JERSEY_10, time.s, color::Light, W - 6 - x);
+  const int x = label(6 + state_w + 7, y, JERSEY_20, format("%s\u2013%s", clock_text(talk.start).s, clock_text(talk.end).s).s, c, 160) + 6;
+  if (german(talk)) flag(x, y + 5);
+  const Text time = running ? format("%s%s%s", about, span(now_, talk.end).s, *about ? "" : " left") : format("in %s%s", about, span(now_, talk.start).s);
+  label(W - 6 - text_width(JERSEY_10, time.s), y + 5, JERSEY_10, time.s, color::Light, W - 6 - x - (german(talk) ? FLAG_W + 4 : 0));
   y += 24;
   if (running) {
     canvas_->rect(6, y, W - 12, 5, color::Forest);
     canvas_->rect(6, y, part(talk, now_, W - 12), 5, c);
   } else {
     canvas_->hline(6, y + 2, W - 12, c);
+    if (picked_ < 0) y += 8, label(6, y, JERSEY_10, "No English talk here now", color::Sage, W - 12), y += 6;
   }
   y += 12;
 

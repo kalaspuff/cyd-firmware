@@ -12,6 +12,7 @@ build/sim --effect rings --to 8000 --sheet build/out/rings.png     # 16 frames o
 build/sim --effect rings --to 3000 --shot build/out/r.png --scale 3
 build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole loop; --mp4 too
 build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
+build/sim --schedule FILE --trust uncertain ...   # other talks; a clock that is only a guess
 ```
 
 The firmware needs PlatformIO (`uv tool install platformio`):
@@ -27,7 +28,7 @@ tools/cyd.py --help      # flash, backup, shot, tap, fx, bench, time, info, log;
 
 - `src/core/`: portable C++17, no Arduino or ESP-IDF: canvas, palette, arena, random numbers, sines, `Effect`, `Screen` and the runner.
 - `src/effects/`: one `fx_<name>.cpp` per effect, listed in `registry.cpp`. Portable.
-- `src/ui/`: the talks screens. `ui.cpp` says which `Screen` a tap opens. Portable.
+- `src/ui/`: the talks screens, `talks.cpp`. `ui.cpp` says which `Screen` a tap opens. Portable.
 - `src/schedule/`: the schedule's format, reader and now/next queries. Portable.
 - `src/assets/`: generated fonts and pictures.
 - `src/hal/`: everything ESP32. `src/net/`: WiFi, NTP, schedule updates; it sets the clock with `clock_set()` from `hal/clock.h`.
@@ -53,6 +54,8 @@ Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>
 ## A screen over the effects
 
 A `Screen` (`src/core/screen.h`) gets the canvas and palette as the effect left them, the arena, taps, and a `WallTime`, which says whether the time is certain, uncertain (after a power cut) or unknown.
+
+The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target is a `zone()` added where it is drawn, and fixed texts go through `label()`: one that doesn't fit makes `cramped()` true, which `tests/test_talks_sweep.cpp` looks for at every time of the congress. A downloaded schedule goes in with `talks_use_schedule()`. The schedule leaves out most German talks, so a hall without a talk isn't free: the screens say "No English talk". `sim/clock.cpp` stands in for `hal/clock.h` outside the device.
 
 ## The device
 

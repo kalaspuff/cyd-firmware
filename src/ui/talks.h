@@ -35,12 +35,17 @@ struct TalksScreen final : Screen {
     int16_t arg;
   };
   static constexpr int MAX_ZONES = 20, MAX_LINES = 16;
+  // Where the flag of a talk in German goes in the overview: behind its title, in the corner beside
+  // it, or beside the time in the hall's tag, whichever leaves the title whole.
+  enum class Flag : uint8_t { None, Behind, Corner, Tag };
   // A title broken into lines, kept until another one takes its place.
   struct Title {
     char text[schedule::kMaxText + 1];
     assets::TextLine lines[MAX_LINES];
     const Font* font;
     int count;
+    Flag flag;
+    bool running;
     int talk;
     uint32_t since;
   };
@@ -54,9 +59,12 @@ struct TalksScreen final : Screen {
   void clock_button(int x, int w);
   void halls();
   void hall_row(int r, int y);
+  void lay_out(Title& title, const schedule::Talk& talk, bool running);
+  void flag(int x, int y);
   void draw_title(Title& title, int x, int y);
   void hall();
-  int hall_talk(const schedule::Talk& talk, int list_rows);
+  int hall_talk(const schedule::Talk& talk, int later);
+  void list_row(const schedule::Talk& talk, int y, int h);
   void set_clock();
   void all_over();
   void change_digit(int digit, int by);

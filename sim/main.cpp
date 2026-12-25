@@ -5,12 +5,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "clock.h"
 #include "core/runner.h"
 #include "png.h"
+#include "schedule/schedule.h"
+#include "ui/talks.h"
 
 namespace {
 
@@ -32,6 +36,7 @@ Times are milliseconds since the start. Folders are created as needed.
   --tap MS:X,Y      tap the screen; may be given several times
   --now TIME        the wall clock at 0 ms (2026-12-27T14:20:00+01:00)
   --trust TRUST     how far the clock can be trusted: certain (default), uncertain or none
+  --schedule FILE   the talks, instead of the built-in ones (see tools/schedule/build.py)
   --seed N          the random seed (1)
 )";
 
@@ -151,7 +156,15 @@ int main(int argc, char** argv) {
     else if (a == "--gif") gif = v;
     else if (a == "--mp4") mp4 = v;
     else if (a == "--now") now = parse_iso(v);
-    else if (a == "--trust") {
+    else if (a == "--schedule") {
+      static std::vector<char> bytes;
+      static schedule::Schedule talks;
+      std::ifstream in(v, std::ios::binary);
+      bytes.assign(std::istreambuf_iterator<char>(in), {});
+      const schedule::Error error = talks.open(bytes.data(), bytes.size());
+      if (error != schedule::Error::None) die(std::string(v) + ": " + schedule::error_name(error));
+      talks_use_schedule(&talks);
+    } else if (a == "--trust") {
       const std::string t = v;
       if (t == "certain") trust = TimeTrust::Certain;
       else if (t == "uncertain") trust = TimeTrust::Uncertain;

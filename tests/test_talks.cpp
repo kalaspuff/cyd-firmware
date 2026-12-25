@@ -1,81 +1,8 @@
 // Drives the talks screens with taps and times, as a person with a finger would.
-#include <algorithm>
-#include <vector>
-
-#include "../sim/clock.h"
 #include "core/runner.h"
-#include "schedule/schedule_data.h"
-#include "schedule_file.h"
-#include "ui/talks.h"
-
-using namespace schedule;
-using View = TalksScreen::View;
+#include "talks_bench.h"
 
 namespace {
-
-constexpr uint32_t at(int day, int hour, int minute) {
-  return uint32_t(int64_t(kEventBegin) + (day - 27) * 86400 + hour * 3600 + minute * 60);
-}
-
-const uint8_t HALLS[kRooms] = {color::Green, color::Yellow, color::Pink, color::Teal, color::Lavender};
-
-struct Spot {
-  int x, y;
-};
-constexpr Spot CLOSE{300, 14}, BACK{20, 14}, CLOCK{230, 14}, SET{160, 222};
-constexpr Spot row(int r) { return {200, 50 + r * 42}; }
-constexpr Spot day(int d) { return {38 + (d - 27) * 81, 50}; }
-constexpr int COLUMN[4] = {37, 115, 205, 283};
-constexpr Spot plus(int i) { return {COLUMN[i], 92}; }
-constexpr Spot minus(int i) { return {COLUMN[i], 180}; }
-
-struct Bench {
-  std::vector<uint8_t> pixels = std::vector<uint8_t>(size_t(W) * H);
-  std::vector<uint64_t> memory = std::vector<uint64_t>(ARENA_BYTES / 8);
-  Canvas canvas{pixels.data()};
-  Arena arena{memory.data(), ARENA_BYTES};
-  Palette pal{};
-  Rng rng{1};
-  TalksScreen talks;
-  uint32_t t = 0;
-  bool open = false;
-
-  void start(uint32_t now, TimeTrust trust = TimeTrust::Certain) {
-    sim_clock(t = 0);
-    sim_clock_set(int64_t(now) * 1000, trust);
-    std::fill(pixels.begin(), pixels.end(), uint8_t(200));  // an effect
-    arena.reset();
-    FrameCtx ctx{0, 0, rng, arena};
-    talks.open(ctx, canvas, pal, clock_now());
-    open = true;
-    draw();
-  }
-  void draw() {
-    FrameCtx ctx{t, 20, rng, arena};
-    open = talks.frame(ctx, canvas, pal, clock_now());
-    CHECK(!talks.cramped() && !arena.overflowed);
-    // Every pixel is ours, in a fixed color.
-    if (open) CHECK(*std::max_element(pixels.begin(), pixels.end()) < color::FirstFree);
-  }
-  void wait(uint32_t ms) {
-    for (const uint32_t end = t + ms; t < end && open;) sim_clock(t += std::min<uint32_t>(100, end - t)), draw();
-  }
-  void tap(Spot s) {
-    talks.tap(s.x, s.y);
-    wait(20);
-  }
-  void jump(uint32_t now) {
-    sim_clock_set(int64_t(now) * 1000, TimeTrust::Certain);
-    draw();
-  }
-  int count(uint8_t c, int x, int y, int w, int h) const {
-    int n = 0;
-    for (int j = y; j < y + h; j++)
-      for (int i = x; i < x + w; i++) n += canvas.px[j * W + i] == c;
-    return n;
-  }
-  uint8_t pixel(int x, int y) const { return canvas.px[y * W + x]; }
-};
 
 const Bytes& test_file() {
   static const Bytes file = schedule_file({
@@ -87,7 +14,7 @@ const Bytes& test_file() {
       {0, at(28, 11, 0), at(28, 12, 0), "Next morning"},
       {1, at(27, 11, 30), at(27, 12, 40), "One"},
       {1, at(27, 13, 0), at(27, 14, 0), "Two"},
-      {2, at(27, 12, 0), at(27, 12, 40), "One"},
+      {2, at(27, 12, 0), at(27, 12, 40), "One", "Ada", "de"},
       {2, at(27, 13, 0), at(27, 14, 0), "Two"},
       {3, at(27, 12, 0), at(27, 12, 40), "One", "", ""},
       {3, at(27, 13, 0), at(27, 14, 0), "Two", "", ""},
@@ -107,13 +34,13 @@ void test_targets(Bench& b) {
         CHECK(b.pixel(48, 1) == HALLS[r]);
         b.tap(x == 160 ? Spot{120, 14} : BACK);  // the hall's name goes back too
         CHECK(b.talks.view() == View::Halls);
-        CHECK(b.pixel(1, 31 + r * 42) == HALLS[r]);
+        CHECK(b.pixel(0, 31 + r * 42) == HALLS[r]);
       }
     }
   }
   // Nothing happens beside a target.
   b.tap(row(0));
-  b.tap({160, 80});
+  b.tap({160, 90});
   CHECK(b.talks.view() == View::Hall && b.talks.shown_talk() == 1);
 
   // The list: the first row is the talk after this one. Back returns to the running talk first.
@@ -229,6 +156,106 @@ void set_digits(Bench& b, const int (&steps)[4]) {
     for (int n = 0; n != steps[i]; n += steps[i] > 0 ? 1 : -1) b.tap(steps[i] > 0 ? plus(i) : minus(i));
 }
 
+// The flags in a part of the screen, each of them whole.
+int flags(const Bench& b, int x, int y, int w, int h) {
+  const int red = b.count(RED, x, y, w, h);
+  CHECK(red % FLAG == 0 && b.count(GOLD, x, y, w, h) == red);
+  return red / FLAG;
+}
+
+// An evening with one talk on, and four halls that wait: each says what comes next.
+void test_waiting(Bench& b) {
+  const Bytes file = schedule_file({
+      {0, at(28, 20, 40), at(28, 21, 20), "Soon"},
+      {1, at(28, 20, 0), at(28, 21, 0), "The one that runs"},
+      {2, at(28, 20, 0), at(28, 20, 1), "Before"},
+      {2, at(29, 11, 0), at(29, 12, 0), "Tomorrow"},
+      {3, at(28, 22, 5), at(28, 22, 45), "In two hours"},
+      {4, at(28, 11, 0), at(28, 12, 0), "The last in English"},
+  });
+  Schedule s;
+  CHECK(s.open(file.data(), file.size()) == Error::None);
+  talks_use_schedule(&s);
+  b.start(at(28, 20, 5));
+  for (int r = 0; r < kRooms; r++) {
+    const int y = 30 + r * 42;
+    // Only the running talk has a filled tag. Every row has a title and a line below it.
+    CHECK((b.count(HALLS[r], 0, y, 78, 20) > 78 * 20 / 2) == (r == 1));
+    CHECK(b.count(r == 4 ? color::Sage : color::Light, 83, y, 230, 29) > 100);
+    CHECK(b.count(HALLS[r], 83, y + 29, 230, 12) > 60);
+  }
+  CHECK(flags(b, 0, 0, W, H) == 0);
+  const int talks[] = {0, 0, 1, 0, -1};
+  for (int r = 0; r < kRooms; r++) {
+    b.tap(row(r));
+    CHECK(b.talks.shown_talk() == talks[r]);
+    b.tap(BACK);
+  }
+  talks_use_schedule(nullptr);
+}
+
+// The flag is wherever a talk in German is, and nowhere else.
+void test_flag(Bench& b) {
+  const Bytes file = schedule_file({
+      {0, at(30, 13, 0), at(30, 14, 0), "English first"},
+      {0, at(30, 14, 30), at(30, 15, 30), "Security Nightmares", "Ron", "de"},
+      {0, at(30, 15, 45), at(30, 16, 15), "Closing Ceremony", "", "de"},
+      {1, at(30, 14, 30), at(30, 15, 30), "Nothing said", "", ""},
+      {2, at(30, 14, 30), at(30, 15, 30), "French", "", "fr"},
+  });
+  Schedule s;
+  CHECK(s.open(file.data(), file.size()) == Error::None);
+  talks_use_schedule(&s);
+  b.start(at(30, 13, 30));
+  CHECK(flags(b, 83, 30, 237, 28) == 0 && flags(b, 83, 59, 237, 13) == 1 && flags(b, 0, 72, W, H - 72) == 0);
+  b.jump(at(30, 14, 10));  // waiting for it
+  CHECK(flags(b, 83, 30, 237, 28) == 1 && flags(b, 0, 0, W, H) == 1);
+  b.jump(at(30, 15, 0));  // now, and the next one too
+  CHECK(flags(b, 83, 30, 237, 28) == 1 && flags(b, 83, 59, 237, 13) == 1 && flags(b, 0, 72, W, H - 72) == 0);
+  CHECK(b.pal.rgb565[RED] == Palette::pack(0xDD, 0, 0) && b.pal.rgb565[GOLD] == Palette::pack(0xFF, 0xCC, 0));
+  b.tap(row(0));
+  CHECK(flags(b, 0, 30, W, 30) == 1 && flags(b, 0, 60, W, H - 60) == 1);
+  b.tap(BACK);
+  b.tap(row(2));
+  CHECK(flags(b, 0, 0, W, H) == 0);
+  talks_use_schedule(nullptr);
+
+  // It never costs a title anything: at every length, as much of it shows as without a flag.
+  std::string title;
+  for (int n = 0; title.size() < 90; n++) {
+    title += n % 7 == 6 ? ' ' : char('a' + n * 5 % 26);
+    if (title.back() == ' ') continue;
+    int now_ink[2] = {}, next_ink[2] = {}, list_ink[2] = {}, now_flags = 0, next_flags = 0;
+    bool large = false;
+    for (int de = 0; de < 2; de++) {
+      const std::string language = de ? "de" : "en";
+      const Bytes one = schedule_file({{1, at(27, 11, 0), at(27, 13, 0), title, "", language}, {1, at(27, 23, 0), at(28, 1, 0), title, "", language}});
+      Schedule t;
+      CHECK(t.open(one.data(), one.size()) == Error::None);
+      talks_use_schedule(&t);
+      b.start(at(27, 11, 30));
+      const int border = de * 52;  // the flag's light pixels
+      now_flags = flags(b, 0, 72, 78, 41) + flags(b, 83, 72, 237, 29);
+      if (!de) large = b.count(color::Light, 83, 78, 231, 1) > 0 && title.size() < 22;
+      now_ink[de] = b.count(color::Light, 83, 72, 231, 29) - (flags(b, 83, 72, 231, 29) ? border : 0);
+      next_flags = flags(b, 83, 101, 237, 13);
+      next_ink[de] = b.count(color::Sage, 83, 101, 237, 13);
+      b.wait(3000);
+      if (de) CHECK(next_flags + flags(b, 83, 101, 237, 13) >= 1);
+      b.tap(row(1));
+      CHECK(b.talks.view() == View::Hall);
+      CHECK(flags(b, 0, 0, W, H) == 2 * de);
+      list_ink[de] = b.count(color::Light, 0, 200, W, 40) - border;
+      talks_use_schedule(nullptr);
+    }
+    CHECK(now_flags == 1);
+    // What needs more than two lines rolls, and what was cut anyway may be cut earlier.
+    if (!large && title.size() <= 60) CHECK(now_ink[0] == now_ink[1]);
+    if (title.size() <= 26) CHECK(next_ink[0] == next_ink[1]);
+    if (title.size() <= 60) CHECK(list_ink[0] == list_ink[1]);
+  }
+}
+
 void test_clock(Bench& b) {
   // Unknown: it asks, and closing goes back to the effects without showing any talks.
   b.start(0, TimeTrust::None);
@@ -292,18 +319,6 @@ void test_clock(Bench& b) {
   CHECK(b.talks.view() == View::Halls);
 }
 
-void walk(Bench& b, uint32_t now, TimeTrust trust) {
-  b.start(now, trust);
-  for (int r = 0; r < kRooms; r++) {
-    b.tap(row(r));
-    if (b.talks.view() != View::Hall) continue;  // all over
-    b.tap({160, 225});                           // perhaps a later talk
-    b.tap(BACK);
-    if (b.talks.view() == View::Hall) b.tap(BACK);
-    CHECK(b.talks.view() == View::Halls);
-  }
-}
-
 }  // namespace
 
 int main() {
@@ -317,30 +332,9 @@ int main() {
   test_time_passes(b);
   test_edges(b);
   test_clock(b);
+  test_waiting(b);
+  test_flag(b);
 
-  // The real schedule: nothing is cramped at any time, in any hall. draw() checks that.
-  talks_use_schedule(nullptr);
-  for (uint32_t now = at(26, 0, 0); now < at(31, 8, 0); now += 7 * 60)
-    walk(b, now, now / 60 % 2 ? TimeTrust::Certain : TimeTrust::Uncertain);
-  for (uint32_t now = 0; now < 9; now++) b.start(at(29, 13, 20)), b.wait(24000 + now * 10);
-
-  // Texts as long as a file can hold, and with no place to break.
-  for (const std::string& text : {std::string(255, 'W'), std::string(255, ' '), std::string(255, 'i'), std::string(127, 'W') + " " + std::string(127, 'g')}) {
-    const Bytes wide = schedule_file({{0, at(27, 11, 0), at(27, 23, 0), text, text},
-                                      {0, at(27, 23, 0), at(28, 11, 0), text, text},
-                                      {1, at(27, 12, 0), at(27, 13, 0), text, text}});
-    Schedule w;
-    CHECK(w.open(wide.data(), wide.size()) == Error::None);
-    talks_use_schedule(&w);
-    for (const uint32_t now : {at(27, 6, 0), at(27, 11, 1), at(27, 21, 30), at(28, 10, 0)}) walk(b, now, TimeTrust::Certain), b.wait(24000);
-    talks_use_schedule(nullptr);
-    b.start(at(27, 12, 0));
-  }
-
-  // Without any talks.
-  Schedule none;
-  talks_use_schedule(&none);
-  walk(b, at(27, 12, 0), TimeTrust::Certain);
   talks_use_schedule(nullptr);
 
   // In the loop: a tap opens it over an effect, and it goes back to one.
