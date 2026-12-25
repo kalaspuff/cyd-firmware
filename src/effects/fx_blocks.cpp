@@ -177,11 +177,11 @@ struct Blocks final : Effect {
       const uint32_t c = mix_rgb(FIXED_RGB[OF[i / STRIPES]], light, shine);
       pal.set(BASE + i * 3, c), pal.set(BASE + i * 3 + 1, mix_rgb(c, light, 130)), pal.set(BASE + i * 3 + 2, mix_rgb(dark, c, 130));
     }
-    const uint32_t forest = FIXED_RGB[color::Forest], c = mix_rgb(dark, forest, 215);
+    const uint32_t forest = FIXED_RGB[color::Forest], c = mix_rgb(forest, FIXED_RGB[color::Sage], 50);
     const int gone = int(256 * progress(t, CLEAR_AT, CLEAR_MS));
     pal.set(WELL, mix_rgb(0x0B140A, dark, gone));
     pal.set(BASE + AROUND * 3, mix_rgb(c, dark, gone));
-    pal.set(BASE + AROUND * 3 + 1, mix_rgb(mix_rgb(forest, FIXED_RGB[color::Sage], 120), dark, gone));
+    pal.set(BASE + AROUND * 3 + 1, mix_rgb(mix_rgb(forest, FIXED_RGB[color::Sage], 190), dark, gone));
     pal.set(BASE + AROUND * 3 + 2, mix_rgb(mix_rgb(dark, c, 140), dark, gone));
   }
 

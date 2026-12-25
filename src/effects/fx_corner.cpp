@@ -26,7 +26,7 @@ constexpr int GUEST_COUNT = sizeof GUESTS / sizeof GUESTS[0];
 
 constexpr uint32_t HIT = 10400, PARTY = HIT + 1700, LENGTH = PARTY + 13500;
 constexpr float MISS_LEFT = 4.55f;  // seconds before it hits
-constexpr uint32_t CLOSE = HIT - 4700, CLOSE_MS = 1200;  // "SO CLOSE"
+constexpr uint32_t CLOSE = HIT - 4430, CLOSE_MS = 1200;  // "SO CLOSE"
 
 constexpr uint32_t STEP_MS = 36;     // between two pictures of a trail
 constexpr uint32_t EVERY_MS = 620;   // a new guest
