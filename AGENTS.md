@@ -14,6 +14,15 @@ build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole l
 build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
 ```
 
+The firmware needs PlatformIO (`uv tool install platformio`):
+
+```sh
+pio run                  # .pio/build/cyd/firmware.factory.bin, which flashes at offset 0
+make fake && tools/test_cyd.py   # test tools/cyd.py against the console on a pseudo-terminal
+export CYD_PORT=...      # a serial port, or a pyserial URL such as rfc2217://host:2217
+tools/cyd.py --help      # flash, backup, shot, tap, fx, bench, time, info, log; `run` does several at once
+```
+
 ## Layout
 
 - `src/core/`: portable C++17, no Arduino or ESP-IDF: canvas, palette, arena, random numbers, sines, `Effect`, `Screen` and the runner.
@@ -21,7 +30,7 @@ build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27
 - `src/ui/`: the talks screens. `ui.cpp` says which `Screen` a tap opens. Portable.
 - `src/schedule/`: the schedule's format, reader and now/next queries. Portable.
 - `src/assets/`: generated fonts and pictures.
-- `src/hal/`: everything ESP32. `src/net/`: WiFi, NTP, schedule updates.
+- `src/hal/`: everything ESP32. `src/net/`: WiFi, NTP, schedule updates; it sets the clock with `clock_set()` from `hal/clock.h`.
 - `sim/`: the simulator. `tools/`: Python tools, each a `uv run` script with inline dependencies.
 - `tests/test_*.cpp`: standalone programs whose `main()` returns non-zero on failure (`tests/check.h` helps). They run from the top of the repository.
 
@@ -44,3 +53,13 @@ Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>
 ## A screen over the effects
 
 A `Screen` (`src/core/screen.h`) gets the canvas and palette as the effect left them, the arena, taps, and a `WallTime`, which says whether the time is certain, uncertain (after a power cut) or unknown.
+
+## The device
+
+- Core 1 draws (`loop()` in `src/hal/main.cpp`). Core 0 turns the canvas into RGB565 strips and sends them by DMA, reads touch and the BOOT button, and answers the serial console at 460800 baud.
+- BOOT: a short press plays the next effect, a long one turns the picture upside down.
+- `src/core/console.h` describes the console and how pictures travel. `bench` times every effect: look there when one is slow.
+- The canvas and the arena are allocated first thing in `setup()`. About 100 KB of heap is left, with 70 KB in one piece, and WiFi with TLS needs most of it: watch `heap_free` and `heap_least` in `info`.
+- An SD card may sit in the slot. It isn't ours: never drive its pins (5, 18, 19, 23).
+- `partitions.csv` keeps 512 KB for downloaded schedules (`schedule`, data, subtype 0x40).
+- `pio run -e qemu` builds without the display's SPI, whose interrupt Espressif's QEMU lacks: boot, console, clock, storage and drawing work there.

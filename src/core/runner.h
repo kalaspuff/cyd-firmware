@@ -15,6 +15,7 @@ struct Runner {
   void tap(int x, int y);       // goes to the open screen, or opens it
   void next();                  // plays the next effect, after a transition
   bool play(const char* name);  // plays that effect, after a transition; false if there is none
+  void restart() { phase_ = Phase::Boot, target_ = -1, open_screen_ = false; }  // after someone else drew
   void hold(bool on) { hold_ = on; }  // stay on one effect
 
   const char* playing() const;  // the effect's name, or "screen"
