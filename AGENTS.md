@@ -59,6 +59,8 @@ Includes start at `src`: `#include "core/effect.h"`. `make` picks up new `.cpp` 
 
 Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>)` to `registry.cpp`. `duration_ms()` sets how long it plays (20 seconds by default). `src/effects/dither.h` has the thresholds for ordered dithering, which suits the style better than smooth blends. Look at a contact sheet, at a frame at 100% and enlarged, then run `make test`.
 
+The names that `greetings` shows are in the list at the top of `fx_greetings.cpp`: add a line to greet someone else.
+
 ## A screen over the effects
 
 A `Screen` (`src/core/screen.h`) gets the canvas and palette as the effect left them, the arena, taps, and a `WallTime`, which says whether the time is certain, uncertain (after a power cut) or unknown.
