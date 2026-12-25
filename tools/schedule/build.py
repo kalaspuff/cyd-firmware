@@ -9,7 +9,8 @@
     uv run tools/schedule/build.py --input schedule.json # the same from a file
     uv run tools/schedule/build.py --out new.bin --previous old.bin
 
-The format is described in src/schedule/schedule.h. Nothing is written when the input
+It holds the talks in LANGUAGE and those in ALSO, below, not all that take place. The format is
+described in src/schedule/schedule.h. Nothing is written when the input
 looks broken (exit status 1). When the talks are those of the previous file, that file is
 written again byte for byte, so its "updated" time tells when the talks last changed.
 """
@@ -34,6 +35,15 @@ URL = "https://api.events.ccc.de/congress/2026/schedule.json"
 ROOT = Path(__file__).resolve().parents[2]
 ROOMS = ["access", "distribute", "fork", "inspect", "modify"]
 
+# The device shows the talks of the five halls in this language, and these ones whatever theirs is.
+LANGUAGE = "en"
+ALSO = {
+    "67fc59ed-a487-5e7c-97bf-1a508a460e10": "40C3: Opening Ceremony",
+    "1dffd455-0f94-5180-9251-53674f1aba63": "Hacker Jeopardy",
+    "580d3ef0-eb55-5a27-acb8-9670d3317519": "Security Nightmares",
+    "9d805730-9787-51ac-a646-d85f53de3d3b": "40C3: Closing Ceremony",
+}
+
 MAGIC, VERSION = b"40C3", 1
 HEADER = struct.Struct("<4sHHIIHH")  # magic, version, talks, file size, updated, tracks, string bytes
 TRACK = struct.Struct("<HB")  # name offset, name bytes
@@ -46,9 +56,11 @@ EVENT_BEGIN = int(datetime.fromisoformat("2026-12-27T00:00:00+01:00").timestamp(
 EVENT_END = int(datetime.fromisoformat("2026-12-31T06:00:00+01:00").timestamp())
 MAX_DURATION = 12 * 3600
 
-# What makes a schedule too small to be true: there were 205 talks on December 25th.
-MIN_TALKS, MIN_ROOM_TALKS = 150, 20
-MIN_SHARE, MIN_ROOM_SHARE = 0.85, 0.6  # of the previous file's
+# What makes a schedule too small to be true. On December 25th there were 205 talks, 38 or more in
+# each hall; 129 of them were in English, 24 or more in each hall.
+MIN_TALKS, MIN_ROOM_TALKS = 150, 20  # in all languages
+MIN_CHOSEN, MIN_ROOM_CHOSEN = 90, 10  # in LANGUAGE
+MIN_SHARE, MIN_ROOM_SHARE = 0.85, 0.6  # of those in LANGUAGE in the previous file
 MAX_DOWNLOAD = 32 * 1024 * 1024
 
 Talk = namedtuple("Talk", "room start end title speakers language track")
@@ -147,37 +159,54 @@ def parse_talk(room, event):
 
 
 def parse(data):
-    """The talks of the five halls, sorted by room and time."""
+    """All talks of the five halls, by guid."""
     try:
         days = json.loads(data)["schedule"]["conference"]["days"]
-        talks, seen = [], set()
+        talks = {}
         for day in days:
             for name, events in day["rooms"].items():
                 room = name.strip().lower()
                 if room not in ROOMS:
                     continue
                 for event in events:
-                    if event["guid"] in seen:
+                    if event["guid"] in talks:
                         raise Refused(f"the talk {event['guid']} is listed twice")
-                    seen.add(event["guid"])
-                    talks.append(parse_talk(room, event))
+                    talks[event["guid"]] = parse_talk(room, event)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as error:
         raise Refused(f"this is not the schedule as we know it: {type(error).__name__}: {error}") from error
-    return sorted(talks)
+    return talks
 
 
-def check(talks, previous):
-    """Refuse a schedule that is too small to be true, also next to the previous one."""
+def check(talks, previous, least_talks, least_in_room, what):
+    """Refuse talks that are too few to be true, also next to the previous ones."""
     count, before = Counter(t.room for t in talks), Counter(t.room for t in previous)
     for room, name in enumerate(ROOMS):
-        if not count[room]:
-            raise Refused(f"the room {name} is missing")
-        least = max(MIN_ROOM_TALKS, MIN_ROOM_SHARE * before[room])
+        least = max(least_in_room, MIN_ROOM_SHARE * before[room])
         if count[room] < least:
-            raise Refused(f"{name} has only {count[room]} talks, and had {before[room]} before (least: {least:.0f})")
-    least = max(MIN_TALKS, MIN_SHARE * len(previous))
+            raise Refused(f"{name} has only {count[room]} {what}, and had {before[room]} before (least: {least:.0f})"
+                          if previous else f"{name} has only {count[room]} {what} (least: {least:.0f})")
+    least = max(least_talks, MIN_SHARE * len(previous))
     if len(talks) < least:
-        raise Refused(f"there are only {len(talks)} talks, and were {len(previous)} before (least: {least:.0f})")
+        raise Refused(f"there are only {len(talks)} {what}, and were {len(previous)} before (least: {least:.0f})"
+                      if previous else f"there are only {len(talks)} {what} (least: {least:.0f})")
+
+
+def choose(talks, previous):
+    """The talks for the device, sorted by room and time, once all of them look right.
+
+    A file holds no guids, and older ones hold the talks in all languages. So what is compared with
+    the previous file is the talks in LANGUAGE, which every file has; those in ALSO only get a warning.
+    """
+    for room, name in enumerate(ROOMS):
+        if not any(t.room == room for t in talks.values()):
+            raise Refused(f"the room {name} is missing")
+    check(talks.values(), [], MIN_TALKS, MIN_ROOM_TALKS, "talks in all languages")
+    spoken = [t for t in talks.values() if t.language == LANGUAGE]
+    check(spoken, [t for t in previous if t.language == LANGUAGE], MIN_CHOSEN, MIN_ROOM_CHOSEN, f"talks in {LANGUAGE!r}")
+    for guid, title in ALSO.items():
+        if guid not in talks:
+            print(f"Warning: {title!r} ({guid}) is not in the schedule any more", file=sys.stderr)
+    return sorted(t for guid, t in talks.items() if t.language == LANGUAGE or guid in ALSO)
 
 
 # --- The binary file --------------------------------------------------------------------------
@@ -309,8 +338,10 @@ def main():
 
         source = args.input.read_bytes() if args.input else download(args.url)
         print(f"Read {len(source)} bytes from {args.input or args.url}")
-        talks = parse(source)
-        check(talks, previous)
+        everything = parse(source)
+        talks = choose(everything, previous)
+        print(f"Chose {len(talks)} of the {len(everything)} talks: those in {LANGUAGE!r}, and "
+              f"{sum(t.language != LANGUAGE for t in talks)} others")
         if previous_data and encode(talks, updated) == previous_data:
             data = previous_data
             print(f"No change: the {len(talks)} talks are the same as in {previous_path}, "
