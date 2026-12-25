@@ -166,6 +166,9 @@ struct Fake final : Link {
   uint32_t largest_block() override { return std::min(block, free_memory()); }
   void hold(uint32_t n) override { held = std::min(n, free_memory()); }
   void let_go() override { held = 0, tries++; }  // as a try ends
+  int crashed = 0;
+  int crashes() override { return crashed; }
+  void forget_crashes() override { crashed = 0; }
   uint32_t least_memory() override { return 12345; }
 };
 
@@ -694,8 +697,49 @@ void noise() {
 
 }  // namespace
 
+// Whatever crashes us may still be in the air when we are back.
+void crashes() {
+  const auto about = [](uint32_t is, uint32_t want) { return is + 400 >= want && is <= want + 400; };
+  Cyd c;
+  c.link.networks.clear();
+  CHECK(c.say("wifi").find("waiting") == std::string::npos);
+  // Each try crashes: 10 s, 5 minutes, then 30 again and again.
+  for (const uint32_t want : {Updater::FIRST_MS, 5 * MINUTE, 30 * MINUTE, 30 * MINUTE, 30 * MINUTE}) {
+    c.boot();
+    if (c.link.crashed == 1) CHECK(c.shows("wifi", "on again in 5 min") && c.shows("wifi", "waiting longer, after 1 restart by a crash"));
+    if (c.link.crashed == 2) CHECK(c.shows("wifi", "on again in 30 min") && c.shows("wifi", "waiting longer, after 2 restarts in a row by a crash"));
+    CHECK(about(c.next(), want));
+    CHECK(c.say("wifi").find("waiting") == std::string::npos);  // it has tried
+    c.link.crashed++;
+  }
+
+  // Who looks at a clock that isn't certain gets a try at once after one crash, but not after two.
+  for (const int before : {1, 2}) {
+    c.link.crashed = before;
+    c.boot();
+    const uint32_t from = c.link.now;
+    const int tries = c.link.tries;
+    while (c.link.tries == tries && c.link.now - from < 40 * MINUTE) want_time(), c.updater->step(), c.link.pass(200);
+    CHECK(before == 1 ? c.link.now - from < MINUTE : c.link.now - from >= 30 * MINUTE);
+  }
+  // The console does.
+  c.boot();
+  c.say("wifi try");
+  CHECK(c.next() < 400);
+
+  // Another crash within the hour counts on, one after it starts anew.
+  c.link.crashed = 2;
+  c.boot();
+  const uint32_t from = c.link.now;
+  while (c.link.now - from < 59 * MINUTE) c.updater->step(), c.link.pass(200);
+  CHECK(c.link.crashed == 2);
+  while (c.link.now - from < 75 * MINUTE) c.updater->step(), c.link.pass(200);
+  CHECK(c.link.crashed == 0);
+}
+
 int main() {
   good();
+  crashes();
   networks();
   low_memory();
   times();

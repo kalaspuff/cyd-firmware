@@ -4,6 +4,7 @@
 #include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 
 #include <atomic>
 
@@ -29,7 +30,7 @@ std::atomic<uint32_t> boot_ms{0};
 // --- What other tasks ask of the one that draws -------------------------------------------------
 
 struct Event {
-  enum Kind : uint8_t { Tap, Next, Play, Flash, Alert, Freeze, Bench, EndBench } kind;
+  enum Kind : uint8_t { Tap, Next, Play, Flash, Alert, Freeze, Bench, EndBench, Panic, Hang } kind;
   int x, y;          // Tap; Next: which transition; Alert: minutes; Bench: which effect, how long
   const char* name;  // Play; Flash: nullptr for any text
 };
@@ -92,6 +93,7 @@ void bench(int index, uint32_t ms) {
     last = t;
     const uint32_t us = timed(canvas, effect.races_beam(), [&] { effect.frame(ctx, canvas, pal); });
     display_send(canvas.px, pal);
+    feedLoopWDT();
     total += us, r.frames++;
     if (us > r.worst_us) r.worst_us = us;
   }
@@ -118,13 +120,18 @@ void handle(const Event& e) {
     case Event::Alert: runner->announce(e.x); return;
     case Event::Freeze:
       xSemaphoreGive(answered);
-      while (frozen) delay(2);
+      while (frozen) feedLoopWDT(), delay(2);
       break;
     case Event::Bench:
       bench(e.x, uint32_t(e.y));
       xSemaphoreGive(answered);
       break;
     case Event::EndBench: runner->restart(); break;
+    case Event::Panic:
+      delay(100);  // until the console has answered: cyd.py repeats a command without an answer
+      abort();
+    case Event::Hang:
+      for (;;) delay(1000);
   }
   paused_ms += millis() - from;
   speed.start(micros());
@@ -273,6 +280,11 @@ struct Device final : ConsoleDevice {
       }
       out.line("edges %d %d %d %d", settings.touch.left, settings.touch.right, settings.touch.top, settings.touch.bottom);
       if (!*args) return true;
+    } else if (!strcmp(name, "crash")) {
+      if (!strcmp(args, "panic")) post({Event::Panic, 0, 0, nullptr});
+      else if (!strcmp(args, "hang")) post({Event::Hang, 0, 0, nullptr});
+      else error = "crash <panic|hang>";
+      return true;
     } else {
       return net_command(name, args, error);
     }
@@ -284,7 +296,9 @@ struct Device final : ConsoleDevice {
     return "light <0-100>        the backlight\n"
            "panel <invert|rgb>   if the colors are wrong\n"
            "touch [seconds]      what the panel reads at the edges; show each tap for that long\n"
-           "touch <l r t b>      set what it reads at the edges\n";
+           "touch <l r t b>      set what it reads at the edges\n"
+           "crash panic          crash, to test that it recovers: it restarts at once\n"
+           "crash hang           stop drawing, to test the watchdog: it restarts after 10 s\n";
   }
 
  private:
@@ -372,6 +386,15 @@ void setup() {
   net_begin();
   xTaskCreatePinnedToCore(watch_input, "input", 3072, nullptr, 3, nullptr, 0);
   xTaskCreatePinnedToCore(answer_console, "console", 5120, nullptr, 2, nullptr, 0);
+
+  // Restarts when loop() doesn't come round, rather than show a still picture until someone cuts
+  // the power. Nothing it does takes a second, and long waits feed the watchdog.
+  esp_task_wdt_config_t watchdog = {};
+  watchdog.timeout_ms = 10000;
+  watchdog.idle_core_mask = 1 << 0;  // as before
+  watchdog.trigger_panic = true;
+  esp_task_wdt_reconfigure(&watchdog);
+  enableLoopWDT();
 }
 
 void loop() {

@@ -29,6 +29,8 @@ first that fails. Commands:
   flash [IMAGE]       write a merged image (default: the one that `pio run` built), and set the clock.
                       `flash latest` downloads the newest release. Settings are kept.
   backup FILE.bin     read the whole flash. Run it again to go on where it stopped.
+  crash panic|hang    crash it, or stop its drawing, to see that it recovers. Use it in `run`, as
+                      connecting may restart it once more: run 'crash panic' 'wait 5' wifi info
   anything else       goes to the device's console as it is: flip, reboot, light 50, help...
 
 CYD_BAUD is the speed for flash and backup (230400).

@@ -79,6 +79,7 @@ The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target
 - The driver runs on core 1, beside the effects: its task comes before all others and blocks interrupts, which on core 0 delayed the strips.
 - Running out of memory must end in a reason, never in a restart. `Updater` checks before the radio, the join and the download that there is enough. After that WiFi and lwIP drop packets rather than take the last 4 KB (`PACKET_FLOOR` in `src/hal/radio.h`), because lwIP restarts the ESP32 when it can't have even 16 bytes. Some of ESP-IDF's convenience functions abort when they fail, such as `esp_netif_create_default_wifi_sta()`: call what is inside them instead.
 - `radio_begin()` takes 13 KB for lwIP, the event loop and the one network interface at boot, and keeps them: lwIP can't be stopped, and loses 40 bytes with each interface that goes. A try gives back all it takes.
+- After a crash, a watchdog or a brownout the first try waits 5 minutes, and 30 after the second in a row, so that something in the air can't keep the CYD restarting. An hour of running, power-on and `reboot` clear the count, which is in RTC memory.
 - `tests/test_net.cpp` plays a network that is slow, absent, strange or hostile. The real TLS runs in QEMU: `-nic user,model=open_eth` gives `pio run -e qemu` a network, and `wifi try` starts.
 
 ## The talk alerts
@@ -94,6 +95,7 @@ The board is made of `Row`s of `Flap`s: `send()` turns a flap to another letter,
 - Taps: `TapDetector` in `src/core/input.h`, tuned by hand on the real board. `tests/touch_recording.h` has the taps it must catch. When touch misbehaves, `tools/cyd.py touch 20` shows each tap live, and touches that didn't count.
 - `src/core/console.h` describes the console and how pictures travel. `bench` times every effect: look there when one is slow.
 - The canvas and the arena are allocated first thing in `setup()`. About 63 KB of heap is left, and the WiFi takes most of it while it's on: `wifi` says how much was left at the worst moment of the last try, which should stay above 10 KB. `stacks_free` in `info` says what each task's stack never used.
+- `loop()` has 10 seconds to come round, or the task watchdog restarts the CYD: call `feedLoopWDT()` in whatever makes it wait longer. `crash panic` and `crash hang` in the console test that it recovers.
 - An SD card may sit in the slot. It isn't ours: never drive its pins (5, 18, 19, 23).
 - `partitions.csv` keeps 512 KB for downloaded schedules (`schedule`, data, subtype 0x40).
 - `pio run -e qemu` builds without the display's SPI, whose interrupt Espressif's QEMU lacks: boot, console, clock, storage, drawing and the network (over Ethernet) work there.

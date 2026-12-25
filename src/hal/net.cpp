@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 #include <esp_partition.h>
 #include <esp_random.h>
+#include <esp_system.h>
 #include <lwip/dns.h>
 #include <lwip/sockets.h>
 #include <lwip/sys.h>
@@ -32,6 +33,29 @@ extern "C" void* __real_mem_malloc(size_t bytes);
 extern "C" void* __wrap_mem_malloc(size_t bytes) { return may_allocate(bytes) ? __real_mem_malloc(bytes) : nullptr; }
 
 namespace {
+
+// Keeps its value through every restart, but not without power: then `check` doesn't fit.
+struct Restarts {
+  static constexpr uint32_t MARK = 0x40C3CA5E;
+  uint32_t crashes, check;
+  void set(uint32_t n) { crashes = n, check = n ^ MARK; }
+  uint32_t known() const { return check == (crashes ^ MARK) && crashes < 1000 ? crashes : 0; }
+};
+RTC_NOINIT_ATTR Restarts restarts;
+
+void count_restart() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_PANIC:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:
+    case ESP_RST_BROWNOUT:
+      restarts.set(restarts.known() + 1);
+      break;
+    default:
+      restarts.set(0);
+  }
+}
 
 std::atomic<uint32_t> wanted{0}, granted{0};  // requests for the canvas
 std::atomic<bool> hurry{false};               // someone wants the display: every wait ends while we have it
@@ -353,6 +377,9 @@ struct Device final : net::Link {
     return !esp_partition_write(partition, to, data, n) && !memcmp(stored + to, data, n);
   }
 
+  int crashes() override { return int(restarts.crashes); }
+  void forget_crashes() override { restarts.set(0); }
+
   void save(const net::Network& network) override { settings_save_network(network); }
 } device;
 
@@ -366,6 +393,7 @@ void run(void*) {
 }  // namespace
 
 void net_begin() {
+  count_restart();
   device.begin();
   static net::Updater the_updater(device, settings_load_network());
   updater = &the_updater;
