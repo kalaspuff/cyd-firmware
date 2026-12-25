@@ -7,6 +7,7 @@
   X(solids) \
   X(scanner) \
   X(plasma) \
+  X(rocket) \
   X(tunnel) \
   X(blobs) \
   X(scroller) \
