@@ -1,0 +1,82 @@
+# Keeps schedule.bin on the schedule-data branch up to date with the official schedule. The
+# device fetches it from
+# https://raw.githubusercontent.com/kalaspuff/cyd-firmware/schedule-data/schedule.bin
+name: Schedule
+
+on:
+  schedule:
+    - cron: "7,37 * * 12 *" # every 30 minutes, away from the busy full hour, until the year ends
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/schedule.yml
+      - tools/schedule/**
+      - data/schedule.bin
+
+permissions: {}
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Test the builder
+        run: uv run --locked --script tools/schedule/test_build.py
+      - name: Build from today's schedule
+        run: uv run --locked --script tools/schedule/build.py --previous data/schedule.bin --out "$RUNNER_TEMP/schedule.bin"
+
+  update:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to push to schedule-data
+    concurrency:
+      group: schedule-data
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Build schedule.bin and push it if the talks changed
+        run: |
+          set -euo pipefail
+          new=$RUNNER_TEMP/new.bin
+          published=$RUNNER_TEMP/published.bin
+          parent=
+
+          # ls-remote ends with 2 when there is no such branch; any other failure stops the run.
+          status=0
+          git ls-remote --exit-code origin refs/heads/schedule-data || status=$?
+          if [ "$status" = 0 ]; then
+            git fetch --no-tags --depth=1 origin refs/heads/schedule-data
+            parent=$(git rev-parse FETCH_HEAD)
+            git show "$parent:schedule.bin" > "$published"
+          elif [ "$status" = 2 ]; then
+            echo "There is no schedule-data branch yet: this run creates it."
+            cp data/schedule.bin "$published"
+          else
+            exit "$status"
+          fi
+
+          # Fails, and leaves the branch as it is, when the schedule looks broken.
+          uv run --locked --script tools/schedule/build.py --previous "$published" --out "$new"
+
+          if [ -n "$parent" ] && cmp -s "$published" "$new"; then
+            echo "Nothing to push: the talks are the same as in schedule-data at $parent."
+            exit 0
+          fi
+
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+          tree=$(printf '100644 blob %s\tschedule.bin\n' "$(git hash-object -w "$new")" | git mktree)
+          commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} \
+            -m "Update the schedule" -m "What changed is in the log of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          git push origin "$commit:refs/heads/schedule-data"
+          echo "Pushed $commit to schedule-data."
