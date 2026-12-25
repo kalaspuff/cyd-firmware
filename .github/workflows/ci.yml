@@ -50,7 +50,7 @@ jobs:
           path: ~/.platformio
           key: platformio-${{ hashFiles('platformio.ini') }}
       - run: pipx install uv
-      - run: uv tool install platformio==6.1.19
+      - run: uv tool install platformio==6.2.0
       - run: pio run
       - name: Name the image
         run: |
