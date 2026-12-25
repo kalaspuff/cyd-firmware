@@ -94,7 +94,7 @@ bool german(const Talk& t) { return t.language == "de"; }
 
 void copy(char (&to)[schedule::kMaxText + 1], std::string_view from) {
   const size_t n = from.size() < sizeof to ? from.size() : sizeof to - 1;
-  memcpy(to, from.data(), n);
+  if (n) memcpy(to, from.data(), n);  // an empty text may point nowhere
   to[n] = 0;
 }
 
