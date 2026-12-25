@@ -65,42 +65,109 @@ int main() {
   };
   auto is = [&](const char* name) { return !strcmp(r.playing(), name); };
 
+  auto over = [&] { return int(r.overlay().kind); };
+  auto until = [&](auto done, uint32_t most) {
+    const uint32_t from = t;
+    while (!done() && t - from < most) advance(20);
+    CHECK(done());
+    return t - from;
+  };
+  auto settle = [&] { until([&] { return !over(); }, 4000); };
+
   advance(1000);
-  CHECK(is("a") && a.starts == 1 && a.last_t == 980 && !r.races_beam());
+  CHECK(is("a") && a.starts == 1 && a.last_t == 980 && !r.races_beam() && !over());
   CHECK(shown->rgb565[16] == 0xFFFF && shown->rgb565[3] == Palette::pack(0x13, 0xAE, 0xA3));
-  advance(1100);  // the transition has begun, so the effect stands still
-  CHECK(is("a") && a.last_t < 2000 && !r.races_beam());
-  advance(500);
-  CHECK(is("b") && b.starts == 1 && r.races_beam());
-  advance(1000);
+
+  // Both effects move while a mask covers the one and uncovers the other, which starts while
+  // everything is covered.
+  r.next(Overlay::Iris);
+  advance(300);
+  CHECK(over() == Overlay::Iris && is("a") && a.last_t == 1280 && r.overlay().amount > 0 && r.overlay().amount < 256);
+  until([&] { return b.starts == 1; }, 1000);
+  CHECK(is("b") && r.overlay().amount == 0 && r.overlay().leaving && b.last_t == 0 && r.races_beam());
+  advance(200);
+  CHECK(over() == Overlay::Iris && b.last_t == 200);
+  settle();
   CHECK(shown->rgb565[16] == Palette::pack(128, 128, 128));
 
+  // A text interrupts the effect, which goes on where it was.
+  advance(720);
+  CHECK(r.flash("cyber") && !r.flash("a text that is much too long for a screen this small") && r.flash("cyber"));
+  const uint32_t before = b.last_t;
+  advance(20);
+  CHECK(over() == Overlay::Text && r.overlay().text.lines == 1 && r.overlay().text.line[0].logo);
+  advance(500);
+  CHECK(b.last_t <= before + 20 && b.starts == 1);
+  settle();
+  CHECK(is("b") && b.starts == 1 && b.last_t < before + 500);
+
+  // In time, the next effect comes by itself.
+  until([&] { return is("a"); }, 5000);
+  CHECK(over() && a.starts == 2);
+  settle();
+
+  // A tap during a text opens the screen at once.
+  advance(720);
+  r.flash();
+  advance(200);
+  CHECK(over() == Overlay::Text);
   r.tap(1, 2);
   CHECK(!r.races_beam());
   advance(20);
-  CHECK(is("screen") && panel.opened == 1 && panel.taps == 0 && panel.seen == 1000 && pixels[0] == color::Light);
+  CHECK(is("screen") && !over() && panel.opened == 1 && panel.taps == 0 && panel.seen == 1000 && pixels[0] == color::Light);
   advance(60000);
-  CHECK(is("screen"));
+  CHECK(is("screen") && !over());
   r.tap(3, 4);
-  advance(1000);
-  CHECK(panel.taps == 1 && is("a") && a.starts == 2);
+  advance(300);
+  CHECK(panel.taps == 1 && over() && pixels[0] == color::Light);
+  until([&] { return is("b") && b.starts == 2; }, 3000);
 
-  CHECK(r.play("b") && !r.play("c"));
-  advance(1000);
-  CHECK(is("b"));
   r.hold(true);
-  advance(10000);
-  CHECK(is("b") && b.last_t > 9000);
+  settle();
+  CHECK(r.play("a") && !r.play("c"));
+  until([&] { return is("a"); }, 5000);
+  settle();
+  advance(30000);
+  CHECK(is("a") && a.last_t > 29000 && !over());
   r.next();
-  advance(1000);
-  CHECK(is("a"));
+  until([&] { return is("b"); }, 2000);
+  r.restart();
+  CHECK(!over());
+
+  // In the loop, about every second transition is a text, all kinds come, and no text comes twice
+  // in a row.
+  {
+    Solid c("c", 3, true), d("d", 4, true);
+    Effect* const loop[] = {&c, &d};
+    Runner run(Canvas{pixels.data()}, arena, 7, loop, 2, &panel);
+    int seen[Overlay::Text + 1] = {}, last = 0;
+    std::string text;
+    for (uint32_t now = 0; now < 1000000; now += 40) {
+      run.frame(now, wall);
+      const Overlay& o = run.overlay();
+      if (o.kind && !last) seen[o.kind]++;
+      if (o.kind == Overlay::Text && !last) {
+        std::string is_now;
+        for (int i = 0; i < o.text.lines; i++)
+          for (const auto& row : o.text.line[i].dots) is_now += o.text.line[i].logo ? "logo" : std::string(row, row + sizeof row);
+        CHECK(is_now != text);
+        text = is_now;
+      }
+      last = o.kind;
+    }
+    int masks = 0;
+    for (int k = 1; k <= Overlay::MASKS; k++) {
+      CHECK(seen[k] > 5);
+      masks += seen[k];
+    }
+    CHECK(seen[Overlay::Text] > masks * 2 / 3 && masks > seen[Overlay::Text] * 2 / 3);
+  }
 
   // Without a screen, a tap plays the next effect. Without effects, nothing breaks.
   Runner bare(Canvas{pixels.data()}, arena, 1, effects, 2, nullptr);
   bare.frame(0, wall);
   bare.tap(0, 0);
-  bare.frame(20, wall);
-  bare.frame(600, wall);
+  for (uint32_t now = 20; now < 1000; now += 20) bare.frame(now, wall);
   CHECK(!strcmp(bare.playing(), "b"));
   Runner empty(Canvas{pixels.data()}, arena, 1, effects, 0, nullptr);
   empty.next();
