@@ -28,7 +28,8 @@
   X(julia) \
   X(corner) \
   X(balls) \
-  X(blocks)
+  X(blocks) \
+  X(knot)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
