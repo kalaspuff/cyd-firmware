@@ -2,6 +2,7 @@
 // A WiFi client, and nothing else: no access point, no open port, no 802.11b.
 #include <Arduino.h>
 #include <esp_event.h>
+#include <esp_heap_caps.h>
 #include <esp_netif.h>
 #include <esp_private/wifi_os_adapter.h>
 #include <esp_wifi.h>
@@ -34,7 +35,9 @@ void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
 const char* reason_text(int reason) {
   switch (reason) {
     case WIFI_REASON_NO_AP_FOUND:
-      return "not in range";
+      // Without memory, a scan finds nothing either.
+      snprintf(text, sizeof text, "not in range (%u bytes free)", unsigned(heap_caps_get_free_size(MALLOC_CAP_8BIT)));
+      return text;
     case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
     case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
       return "in range, but with other security than expected";
