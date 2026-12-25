@@ -32,7 +32,9 @@
   X(knot) \
   X(twister) \
   X(life) \
-  X(sand)
+  X(sand) \
+  X(maze) \
+  X(city)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
