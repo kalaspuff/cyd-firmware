@@ -11,8 +11,6 @@ on:
     paths:
       - .github/workflows/schedule.yml
       - tools/schedule/**
-      - src/schedule/**
-      - tests/*schedule*
       - data/schedule.bin
 
 permissions: {}
@@ -31,13 +29,6 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Test the builder
         run: uv run --locked --script tools/schedule/test_build.py
-      - name: Test the reader with the address and undefined-behavior sanitizers
-        run: |
-          for test in test_schedule test_schedule_fuzz; do
-            g++ -std=c++17 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-              "tests/$test.cpp" src/schedule/*.cpp -o "$RUNNER_TEMP/$test"
-            "$RUNNER_TEMP/$test"
-          done
       - name: Build from today's schedule
         run: uv run --locked --script tools/schedule/build.py --previous data/schedule.bin --out "$RUNNER_TEMP/schedule.bin"
 

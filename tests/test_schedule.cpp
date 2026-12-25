@@ -4,7 +4,7 @@
 #include <fstream>
 #include <iterator>
 
-#include "../src/schedule/schedule_data.h"
+#include "schedule/schedule_data.h"
 #include "schedule_file.h"
 
 using namespace schedule;
@@ -19,12 +19,6 @@ constexpr uint32_t at(int day, int hour, int minute) {
 Bytes read_file(const std::string& path) {
   std::ifstream in(path, std::ios::binary);
   return {std::istreambuf_iterator<char>(in), {}};
-}
-
-std::string repository() {
-  const std::string file = __FILE__;
-  const size_t slash = file.find_last_of('/');
-  return (slash == std::string::npos ? "." : file.substr(0, slash)) + "/../";
 }
 
 Error open_error(const Bytes& b) {
@@ -163,7 +157,7 @@ void test_hamburg_time() {
 
 // The schedule the firmware ships with. It changes, so this checks only what always holds.
 void test_built_in() {
-  const Bytes file = read_file(repository() + "data/schedule.bin");
+  const Bytes file = read_file("data/schedule.bin");
   CHECK(file.size() == kBuiltInSize && std::memcmp(file.data(), kBuiltIn, kBuiltInSize) == 0);
   Schedule s;
   CHECK(s.open(kBuiltIn, kBuiltInSize) == Error::None);
@@ -217,6 +211,6 @@ int main(int argc, char** argv) {
   test_open();
   test_hamburg_time();
   test_built_in();
-  std::printf(failures ? "schedule: %d checks failed\n" : "schedule: ok\n", failures);
-  return failures ? 1 : 0;
+  std::printf(check_failures ? "schedule: %d checks failed\n" : "schedule: ok\n", check_failures);
+  return check_result();
 }

@@ -2,21 +2,11 @@
 #pragma once
 
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <vector>
 
-#include "../src/schedule/schedule.h"
-
-inline int failures = 0;
-
-#define CHECK(condition)                                                  \
-  do {                                                                    \
-    if (!(condition)) {                                                   \
-      std::printf("%s:%d: failed: %s\n", __FILE__, __LINE__, #condition); \
-      failures++;                                                         \
-    }                                                                     \
-  } while (0)
+#include "check.h"
+#include "schedule/schedule.h"
 
 using Bytes = std::vector<uint8_t>;
 

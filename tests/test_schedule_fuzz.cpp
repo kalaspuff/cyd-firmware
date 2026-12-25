@@ -1,10 +1,11 @@
 // Truncated, corrupted and random schedule files: the reader must refuse them or answer sensibly,
-// and never read outside of them. Build it with -fsanitize=address,undefined, which sees that.
+// and never read outside of them. `make test` builds it with
+// the sanitizers that see that.
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 
-#include "../src/schedule/schedule_data.h"
+#include "schedule/schedule_data.h"
 #include "schedule_file.h"
 
 using namespace schedule;
@@ -120,6 +121,6 @@ int main() {
 
   // Without files that open, the queries would go untested, and without refused ones, the checks.
   CHECK(opened > 1000 && refused > 1000);
-  std::printf("schedule fuzz: %d files opened, %d refused, %d checks failed\n", opened, refused, failures);
-  return failures ? 1 : 0;
+  std::printf("schedule fuzz: %d files opened, %d refused, %d checks failed\n", opened, refused, check_failures);
+  return check_result();
 }
