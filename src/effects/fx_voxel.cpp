@@ -102,6 +102,7 @@ struct Voxel final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "voxel"; }
+  Group group() const override { return Group::Flight; }
   bool races_beam() const override { return true; }
 
   void start(FrameCtx& ctx, Canvas&, Palette& pal) override {

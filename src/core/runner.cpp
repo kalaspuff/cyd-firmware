@@ -62,9 +62,38 @@ void Runner::tap(int x, int y) {
   else next();
 }
 
+// Picks the effect that comes next, from those that haven't played in this round.
+int Runner::following() {
+  const uint64_t all = ~0ull >> (64 - count_);
+  if (played_ == all) played_ = 0;
+  int left = 0, of_group[int(Group::Count)] = {};
+  for (int i = 0; i < count_; i++)
+    if (!(played_ >> i & 1)) left++, of_group[int(effects_[i]->group())]++;
+
+  // Whether a group would have too many left to keep them apart, once this group has its turn.
+  auto stuck = [&](Group turn) {
+    for (int g = 1; g < int(Group::Count); g++) {
+      const bool now = g == int(turn);
+      if (of_group[g] - now > (left - now) / 2) return true;
+    }
+    return false;
+  };
+  const Group before = effects_[index_]->group();
+  int best = index_, best_rank = 0;
+  uint32_t ties = 0;
+  for (int i = 0; i < count_; i++) {
+    if (played_ >> i & 1 || i == index_) continue;
+    const Group g = effects_[i]->group();
+    const int rank = g != Group::None && g == before ? 1 : stuck(g) ? 2 : 3;
+    if (rank > best_rank) best_rank = rank, ties = 0;
+    if (rank == best_rank && !order_.below(++ties)) best = i;
+  }
+  return best;
+}
+
 void Runner::next(int kind) {
   if (!count_) return;
-  if (target_ < 0) target_ = (index_ + 1) % count_;
+  if (target_ < 0) target_ = following();
   if (kind) asked_kind_ = kind;
 }
 
@@ -95,6 +124,7 @@ void Runner::restart() {
 
 void Runner::start(int index, uint32_t now_ms) {
   index_ = index;
+  played_ |= 1ull << index;
   phase_ = Phase::Play;
   phase_start_ = now_ms;
   target_ = -1, asked_kind_ = 0;
@@ -172,7 +202,7 @@ void Runner::begin() {
   } else if (!hold_) {
     const uint32_t t = last_ms_ - phase_start_;
     if (count_ > 1 && t >= effects_[index_]->duration_ms()) {
-      target_ = (index_ + 1) % count_;
+      target_ = following();
       // About every second time, and rarely the same thing twice in a row.
       text_was_cover_ = rng_.below(4) < (text_was_cover_ ? 1 : 3);
       if (text_was_cover_) begin_text();
@@ -290,7 +320,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
     const bool stay = screen_->frame(ctx, canvas_, pal_, wall);
     pal_.set_fixed();
     if (count_ && (!stay || target_ >= 0)) {
-      if (target_ < 0) target_ = (index_ + 1) % count_;
+      if (target_ < 0) target_ = following();
       phase_ = Phase::Play;
       still_ = true;
       deaf_ms_ = DEAF_MS;

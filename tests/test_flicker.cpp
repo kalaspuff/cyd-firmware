@@ -174,6 +174,50 @@ void whole_loop(uint32_t seed) {
   }
 }
 
+// Every effect that can follow another in the shuffled loop, for one in PARTS of the first ones.
+// Each plays to its end and is covered once, and goes on from there in a process for each of the
+// next ones. How it is covered changes from one to the next.
+constexpr int PARTS = 4;
+void pairs(int part) {
+  int tried = 0;
+  for (int a = part; a < EFFECT_COUNT; a += PARTS) {
+    Effect* const first = EFFECTS[a];
+    std::vector<Effect*> effects{first};
+    for (int b = 0; b < EFFECT_COUNT; b++)
+      if (b != a && (first->group() == Group::None || EFFECTS[b]->group() != first->group())) effects.push_back(EFFECTS[b]);
+    Runner runner(Canvas{pixels.data()}, arena, uint32_t(a + 1), effects.data(), int(effects.size()), nullptr);
+    runner.hold(true);
+    Watch watch(false);
+    const uint32_t end = first->duration_ms();
+    uint32_t t = 0;
+    auto advance = [&] {
+      const Palette& pal = runner.frame(t, {});
+      if (t + 1500 > end) watch.look(runner, runner.canvas(), pal, t, runner.playing());
+      t += 40;
+    };
+    while (t < end) advance();
+    runner.next(1 + a % Overlay::Text);
+    const Overlay& over = runner.overlay();
+    while (over.kind == Overlay::Text ? t < end + 800 : over.amount < 256) advance();
+    fflush(stdout);
+    for (size_t b = 1; b < effects.size() && !check_failures; b++, tried++) {
+      if (const pid_t child = fork()) {
+        int status;
+        waitpid(child, &status, 0);
+        CHECK(status == 0);
+        continue;
+      }
+      runner.play(effects[b]->name());
+      while (strcmp(runner.playing(), effects[b]->name())) advance();
+      for (const uint32_t from = t; t < from + 2200 && !check_failures;) advance();
+      if (check_failures) printf("... after %s\n", first->name());
+      fflush(stdout);
+      _exit(check_result());
+    }
+  }
+  CHECK(tried > EFFECT_COUNT * EFFECT_COUNT / PARTS / 2);
+}
+
 // The meter itself: four changes in a second are too many, and three aren't.
 void meter() {
   auto over = [](uint32_t period) {
@@ -206,6 +250,7 @@ int main() {
   start(impatience);
   start([] { whole_loop(1); });
   start([] { whole_loop(2); });
+  for (int part = 0; part < PARTS; part++) start([=] { pairs(part); });
   int status;
   while (wait(&status) > 0) CHECK(status == 0);
   return check_result();

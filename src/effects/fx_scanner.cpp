@@ -48,6 +48,7 @@ struct Scanner final : Effect {
   uint8_t round = 1;  // each one goes on with other citizens
 
   const char* name() const override { return "scanner"; }
+  Group group() const override { return Group::Citizens; }
   uint32_t duration_ms() const override { return PER_ROUND * STEP_MS - (STEP_MS - LEAVE); }
 
   void start(FrameCtx&, Canvas&, Palette&) override { round = !round; }

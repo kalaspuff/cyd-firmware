@@ -97,6 +97,7 @@ struct Rocket final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "rocket"; }
+  Group group() const override { return Group::Flight; }
   uint32_t duration_ms() const override { return LENGTH - 500; }
 
   void start(FrameCtx& ctx, Canvas&, Palette&) override {

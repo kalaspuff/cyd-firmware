@@ -119,6 +119,7 @@ struct Citizen3d final : Effect {
   float x = 0, y = 0, dx = 0, dy = 0;  // where it is, and which way it looks
 
   const char* name() const override { return "citizen3d"; }
+  Group group() const override { return Group::Flight; }
   bool races_beam() const override { return true; }
   uint32_t duration_ms() const override { return END_MS; }
 
