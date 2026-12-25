@@ -4,6 +4,10 @@
 
 namespace {
 constexpr char SPACE[] = "cyd";
+
+// The first defaults, which didn't fit. Every change of a setting used to save them too, so finding
+// them doesn't mean that anyone chose them.
+constexpr TouchCalibration FIRST_EDGES{200, 3700, 240, 3800};
 }
 
 Settings settings_load() {
@@ -16,7 +20,10 @@ Settings settings_load() {
   s.light = p.getUChar("light", s.light);
   if (s.light > 100) s.light = 100;
   TouchCalibration touch;
-  if (p.isKey("touch") && p.getBytes("touch", &touch, sizeof touch) == sizeof touch && touch.valid()) s.touch = touch;
+  if (p.isKey("touch") && p.getBytes("touch", &touch, sizeof touch) == sizeof touch && touch.valid() &&
+      !(touch == FIRST_EDGES)) {
+    s.touch = touch;
+  }
   p.end();
   return s;
 }
@@ -28,7 +35,9 @@ void settings_save(const Settings& s) {
   p.putBool("inverted", s.inverted);
   p.putBool("rgb", s.rgb);
   p.putUChar("light", s.light);
-  p.putBytes("touch", &s.touch, sizeof s.touch);
+  // Only edges of its own, so that a device without them follows the defaults.
+  if (!(s.touch == TouchCalibration{})) p.putBytes("touch", &s.touch, sizeof s.touch);
+  else if (p.isKey("touch")) p.remove("touch");
   p.end();
 }
 

@@ -130,7 +130,7 @@ void handle(const Event& e) {
 
 // --- Touch and button ----------------------------------------------------------------------------
 
-std::atomic<int> last_raw_x{-1}, last_raw_y{-1};
+QueueHandle_t contacts;  // the last few, for the console's touch command
 
 void apply(const Settings& s) { display_set_mode({s.flipped, s.inverted, s.rgb}); }
 
@@ -139,13 +139,16 @@ std::atomic<bool> flip_now{false};
 void watch_input(void*) {
   TapDetector taps;
   ButtonDetector button;
-  for (TickType_t next = xTaskGetTickCount();; xTaskDelayUntil(&next, pdMS_TO_TICKS(10))) {
-    int x = 0, y = 0;
-    const bool down = touch_read(x, y);
-    if (taps.sample(down, x, y)) {
-      last_raw_x = taps.raw_x, last_raw_y = taps.raw_y;
-      settings.touch.to_screen(taps.raw_x, taps.raw_y, settings.flipped, x, y);
+  for (TickType_t next = xTaskGetTickCount();; xTaskDelayUntil(&next, pdMS_TO_TICKS(5))) {
+    if (taps.sample(touch_read(), millis())) {
+      int x, y;
+      settings.touch.to_screen(taps.contact.x, taps.contact.y, settings.flipped, x, y);
       post_tap(x, y);
+    }
+    if (taps.ended && xQueueSend(contacts, &taps.contact, 0) != pdTRUE) {
+      TapDetector::Contact oldest;
+      xQueueReceive(contacts, &oldest, 0);
+      xQueueSend(contacts, &taps.contact, 0);
     }
     const Press press = button.sample(digitalRead(pin::BOOT) == LOW, millis());
     if (press == Press::Short) post({Event::Next, 0, 0, nullptr});
@@ -241,18 +244,23 @@ struct Device final : ConsoleDevice {
       if (error) return true;
       apply(settings);
     } else if (!strcmp(name, "touch")) {
+      if (*args && !strchr(args, ' ')) {
+        const int seconds = atoi(args);
+        if (seconds < 1 || seconds > 120) error = "touch <1-120 seconds>";
+        else watch_touch(out, uint32_t(seconds) * 1000);
+        return true;
+      }
       if (*args) {
         int l, r, t, b, used = 0;
         if (sscanf(args, "%d %d %d %d%n", &l, &r, &t, &b, &used) != 4 || args[used] ||
             max(max(abs(l), abs(r)), max(abs(t), abs(b))) > 4095 ||
             !TouchCalibration{int16_t(l), int16_t(r), int16_t(t), int16_t(b)}.valid()) {
-          error = "touch [left right top bottom], 0 to 4095";
+          error = "touch [seconds | left right top bottom], edges from 0 to 4095";
           return true;
         }
         settings.touch = {int16_t(l), int16_t(r), int16_t(t), int16_t(b)};
       }
       out.line("edges %d %d %d %d", settings.touch.left, settings.touch.right, settings.touch.top, settings.touch.bottom);
-      out.line("last_raw %d %d", int(last_raw_x), int(last_raw_y));
       if (!*args) return true;
     } else {
       return net_command(name, args, error);
@@ -264,10 +272,23 @@ struct Device final : ConsoleDevice {
     if (part) return part == 1 ? net_help() : nullptr;
     return "light <0-100>        the backlight\n"
            "panel <invert|rgb>   if the colors are wrong\n"
-           "touch [l r t b]      the last tap as the panel read it; set what it reads at the edges\n";
+           "touch [seconds]      what the panel reads at the edges; show each tap for that long\n"
+           "touch <l r t b>      set what it reads at the edges\n";
   }
 
  private:
+  static void watch_touch(Console& out, uint32_t ms) {
+    xQueueReset(contacts);
+    out.line("touching for %u s", unsigned(ms / 1000));
+    TapDetector::Contact c;
+    for (const uint32_t from = millis(); millis() - from < ms;) {
+      if (xQueueReceive(contacts, &c, pdMS_TO_TICKS(100)) != pdTRUE) continue;
+      int x, y;
+      settings.touch.to_screen(c.x, c.y, settings.flipped, x, y);
+      out.line("%s at %3d %3d  raw %4d %4d  pressure %4d  samples %3d  ms %4u", c.counted ? "tap   " : "missed", x, y, c.x, c.y,
+               c.pressure, c.samples, unsigned(c.ms));
+    }
+  }
   static bool ask(const Event& e, uint32_t timeout_ms) {
     xSemaphoreTake(answered, 0);  // a late answer from before
     post(e);
@@ -316,6 +337,7 @@ void setup() {
   drawing_task = xTaskGetCurrentTaskHandle();
   events = xQueueCreate(8, sizeof(Event));
   answered = xSemaphoreCreateBinary();
+  contacts = xQueueCreate(8, sizeof(TapDetector::Contact));
 
   settings = settings_load();
   clock_begin();

@@ -81,6 +81,7 @@ The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target
 
 - Core 1 draws (`loop()` in `src/hal/main.cpp`). Core 0 turns the canvas into RGB565 strips and sends them by DMA, reads touch and the BOOT button, and answers the serial console at 460800 baud.
 - BOOT: a short press plays the next effect, a long one turns the picture upside down.
+- Taps: `TapDetector` in `src/core/input.h`, tuned by hand on the real board. `tests/touch_recording.h` has the taps it must catch. When touch misbehaves, `tools/cyd.py touch 20` shows each tap live, and touches that didn't count.
 - `src/core/console.h` describes the console and how pictures travel. `bench` times every effect: look there when one is slow.
 - The canvas and the arena are allocated first thing in `setup()`. About 60 KB of heap is left, and the WiFi takes most of it while it's on: `wifi` says how much was left at the worst moment of the last try.
 - An SD card may sit in the slot. It isn't ours: never drive its pins (5, 18, 19, 23).

@@ -4,16 +4,25 @@
 
 #define ALL_EFFECTS(X) \
   X(logo) \
-  X(solids) \
   X(scanner) \
-  X(plasma) \
   X(tunnel) \
-  X(blobs) \
+  X(rocket) \
+  X(plasma) \
+  X(crowd) \
+  X(solids) \
+  X(blinkenlights) \
   X(scroller) \
+  X(lines) \
+  X(blobs) \
   X(rotozoom) \
   X(fire) \
   X(rings) \
-  X(greetings)
+  X(greetings) \
+  X(voxel) \
+  X(kefrens) \
+  X(water) \
+  X(warp) \
+  X(citizen3d)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
