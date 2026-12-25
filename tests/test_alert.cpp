@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -60,11 +61,16 @@ struct World {
       std::string what;
       for (int i = 0; now_on && i < alert.shown_count(); i++)
         what += (i ? ", " : "") + std::string(room_name(alert.shown(i).room)) + " " + std::to_string(alert.shown(i).minutes);
-      if (now_on && (!on || what != shown)) alerts++, alert_began = t, shown = what;
+      if (now_on && (!on || halls(what) != halls(shown))) alerts++, alert_began = t;
+      if (now_on) shown = what;  // the second round may count fewer minutes
       // Nothing cuts into it: what covers it comes at its end.
       CHECK(!(now_on && text && t - alert_began < alert.duration_ms()));
       on = now_on;
     }
+  }
+  static std::string halls(std::string what) {
+    what.erase(std::remove_if(what.begin(), what.end(), [](char c) { return c >= '0' && c <= '9'; }), what.end());
+    return what;
   }
   bool came(const char* what) {
     const bool yes = alerts == 1 && shown == what;
@@ -95,7 +101,7 @@ void timing() {
     w.run(8);
     CHECK(w.came("distribute 10") && w.is("alert"));
     w.set(start - 604);
-    w.run(20);
+    w.run(24);
     CHECK(!w.alerts && w.is("solid"));
     w.set(start - 603);
     w.run(40);
@@ -110,13 +116,13 @@ void timing() {
     CHECK(!w.alerts && w.a.starts + w.b.starts > 20);
   }
   {
-    // The loop goes on with the next effect, and an alert is a dozen seconds long.
+    // The loop goes on with the next effect, and an alert is two dozen seconds long.
     World w(start - 605);
     w.run(7);
     CHECK(w.is("alert") && w.a.starts == 1 && w.b.starts == 0);
-    w.run(10);
+    w.run(20);
     CHECK(w.is("alert"));
-    w.run(5);
+    w.run(7);
     CHECK(w.is("solid") && w.a.starts == 1 && w.b.starts == 1);
   }
   for (const TimeTrust trust : {TimeTrust::Uncertain, TimeTrust::None}) {
@@ -151,10 +157,10 @@ void timing() {
     w.run(2);
     for (int round = 0; round < 2; round++) {
       w.set(start - 601);
-      w.run(16);
+      w.run(28);
       CHECK(w.came("distribute 10"));
       w.set(start - 301);
-      w.run(16);
+      w.run(28);
       CHECK(w.came("distribute 5"));
       w.set(start - 3000);
       w.run(2);
@@ -162,7 +168,7 @@ void timing() {
     }
     // One that came at its real time, before the mistake, doesn't come again.
     w.set(start - 601);
-    w.run(16);
+    w.run(28);
     CHECK(w.came("distribute 10"));
     w.set(start + 3600);
     w.run(5);
@@ -306,7 +312,7 @@ void company() {
     const int texts = w.texts;
     for (int s = 0; s < 8; s++) w.runner.flash(), w.run(1);
     CHECK(w.is("alert") && w.texts == texts);
-    w.run(10);
+    w.run(22);
     CHECK(w.texts > texts);  // after it
   }
   {
@@ -350,7 +356,7 @@ void company() {
     World w(start - 601);
     w.run(4);
     w.runner.lend(true);
-    for (int s = 0; s < 8; s++) {
+    for (int s = 0; s < 19; s++) {
       w.run(1);
       CHECK(w.is("alert") && !w.runner.lent());
     }
@@ -367,7 +373,7 @@ void company() {
     w.runner.announce(10);
     w.run(3);
     CHECK(w.came("distribute 10"));
-    w.run(15);
+    w.run(27);
     w.set(start + 100);
     w.runner.announce(5);
     w.run(3);
@@ -432,6 +438,80 @@ void play(TalkAlert& alert, bool strict, uint32_t step = 40) {
   CHECK(!memcmp(pal.rgb565, fixed.rgb565, 32));
 }
 
+// The second round is the first one again, but for how it opens.
+void rounds() {
+  const uint32_t start = at(28, 15, 15);
+  for (int talks = 1; talks <= 3; talks++) {
+    for (const uint32_t minutes : {10u, 5u}) {
+      std::vector<TestTalk> all;
+      for (int r = 0; r < talks; r++) all.push_back({r, start, start + 3600, "A title that takes more than one line", "Someone", r ? "en" : "de"});
+      Plan plan(all);
+      TalkAlert alert;
+      CHECK(alert.due({start - minutes * 60, TimeTrust::Certain}) == Interruption::Due::Now);
+      Rng rng(1);
+      Canvas canvas{pixels.data()};
+      Palette pal;
+      arena.reset();
+      FrameCtx begin{0, 0, rng, arena};
+      alert.start(begin, canvas, pal);
+      const uint32_t round = alert.duration_ms() / 2;
+      std::vector<std::vector<uint8_t>> first;
+      for (const uint32_t from : {0u, round}) {
+        size_t same = 0;
+        for (uint32_t t = 0, i = 0; t < round; t += 40, i++) {
+          alert.due({start - minutes * 60 + (from + t) / 1000, TimeTrust::Certain});
+          FrameCtx ctx{from + t, 40, rng, arena};
+          alert.frame(ctx, canvas, pal);
+          if (!from) first.push_back(pixels);
+          if (from && t >= 1600) {
+            CHECK(first[i] == pixels);
+            same++;
+          }
+        }
+        CHECK(!from || same > 200);
+      }
+    }
+  }
+  Plan plan({{1, start, start + 3600, "One"}, {2, start, start + 3600, "Two"}});
+  {
+    // One that comes late: a minute less by the second round, and none less for what the console asked.
+    for (const bool by_hand : {false, true}) {
+      World w(by_hand ? start - 4000 : start - 545);
+      if (by_hand) w.run(1), w.runner.announce(10);
+      w.run(8);
+      CHECK(w.shown == "distribute 10, fork 10");
+      w.run(16);
+      CHECK(w.is("alert") && w.came(by_hand ? "distribute 10, fork 10" : "distribute 9, fork 9"));
+    }
+  }
+  // A tap opens the talk that's on the board, in both rounds alike.
+  const auto tapped = [&](uint32_t from, uint32_t ms, int y) {
+    TalkAlert alert;
+    alert.due({start - 600, TimeTrust::Certain});
+    Rng rng(1);
+    Canvas canvas{pixels.data()};
+    Palette pal;
+    arena.reset();
+    FrameCtx begin{0, 0, rng, arena};
+    alert.start(begin, canvas, pal);
+    for (uint32_t t = 0; t <= from * (alert.duration_ms() / 2) + ms; t += 20) {
+      FrameCtx ctx{t, 20, rng, arena};
+      alert.frame(ctx, canvas, pal);
+    }
+    TalksScreen talks;
+    alert.tapped(160, y);
+    arena.reset();
+    FrameCtx ctx{0, 0, rng, arena};
+    talks.open(ctx, canvas, pal, {start - 580, TimeTrust::Certain});
+    return talks.view() == View::Halls ? -1 : int(talks.room());
+  };
+  for (const uint32_t round : {0u, 1u}) {
+    CHECK(tapped(round, 1000, 200) == -1);
+    CHECK(tapped(round, 4000, 200) == 1 && tapped(round, 9000, 10) == 2);
+    CHECK(tapped(round, 15000, 10) == 1 && tapped(round, 15000, 200) == 2);
+  }
+}
+
 // Every second of a day with the real schedule: each talk 10 and 5 minutes before, once, in full.
 void one_day(int day) {
   const Schedule& s = talks_schedule();
@@ -439,12 +519,14 @@ void one_day(int day) {
   const uint32_t from = at(day, 6, 0), to = at(day + 1, 6, 0);
   TalkAlert alert;
   size_t alerts = 0;
+  uint32_t longest = 0;
   for (uint32_t now = from; now < to; now++) {
     if (alert.due({now, TimeTrust::Certain}) != Interruption::Due::Now) continue;
     play(alert, alerts++ % 6 == 0, 200);
     CHECK(alert.shown_count() > 0 && alert.shown_count() <= 3 && !alert.cramped());
     const uint32_t ms = alert.duration_ms();
-    if (ms < 11900 || ms > 20100) printf("%d talks take %u ms\n", alert.shown_count(), unsigned(ms)), check_failures++;
+    longest = std::max(longest, ms);
+    if (ms < 23800 || ms > 40000) printf("%d talks take %u ms\n", alert.shown_count(), unsigned(ms)), check_failures++;
     for (int i = 0; i < alert.shown_count(); i++) {
       const TalkAlert::Shown& a = alert.shown(i);
       CHECK(now == a.start - a.minutes * 60u && (!i || a.start >= alert.shown(i - 1).start));
@@ -462,7 +544,7 @@ void one_day(int day) {
     }
   }
   CHECK(talks > 10 && seen.size() == talks * 2);
-  printf("December %d: %zu talks in %zu alerts\n", day, talks, alerts);
+  printf("December %d: %zu talks in %zu alerts, of at most %u ms\n", day, talks, alerts, unsigned(longest));
 }
 
 // Texts that are hard to fit.
@@ -505,6 +587,7 @@ void start(Part part) {
 int main() {
   // Each in a process of its own, as together they take a while.
   start(timing);
+  start(rounds);
   start(screens);
   start(several);
   start(company);

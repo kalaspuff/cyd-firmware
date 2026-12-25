@@ -14,7 +14,7 @@ build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole l
 build/sim --effect rings --flash "1000:HACK THE PLANET" --to 3500 --gif build/out/flash.gif
 build/sim --effect rings --next 1000:iris --to 2500 --gif build/out/iris.gif
 build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
-build/sim --alert 1000:5 --to 24000 --gif build/out/alert.gif     # the next talks' alert, as if 5 minutes before
+build/sim --alert 1000:5 --to 42000 --gif build/out/alert.gif     # the next talks' alert, as if 5 minutes before
 build/sim --schedule FILE --trust uncertain ...   # other talks; a clock that is only a guess; --wifi: it looks for one
 ```
 
@@ -83,7 +83,7 @@ The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target
 
 ## The talk alerts
 
-`TalkAlert` (`src/ui/alert.cpp`) is an `Interruption` (`src/core/screen.h`): the runner asks it before each frame whether an alert is due, and plays it like an effect, after a transition. It remembers which alerts it has shown, so none comes twice when the clock changes. Its texts are copied into the arena, so a new schedule may arrive meanwhile.
+`TalkAlert` (`src/ui/alert.cpp`) is an `Interruption` (`src/core/screen.h`): the runner asks it before each frame whether an alert is due, and plays it like an effect, after a transition. It remembers which alerts it has shown, so none comes twice when the clock changes. Its texts are copied into the arena, so a new schedule may arrive meanwhile. All of its scenes play twice: `AlertBoard::repeat()` begins the second round, with the minutes that are left by then. Keep an alert under 40 seconds, as the WiFi waits no longer than that for the canvas (`ROOM_MS`).
 
 The board is made of `Row`s of `Flap`s: `send()` turns a flap to another letter, and only flaps that move are painted. Letters are at most 7 dots wide; `NARROW` redraws the wider ones. `tests/test_alert.cpp` plays the alerts of the whole congress, and `tests/test_flicker.cpp` measures some of them.
 
