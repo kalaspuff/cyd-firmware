@@ -26,6 +26,12 @@ struct Runner {
   void restart();                     // after someone else drew
   void hold(bool on) { hold_ = on; }  // stay on one effect, without texts
 
+  // Lends that many bytes from the end of the arena to someone else, or takes them back for 0. They
+  // are free once lent() is true, which takes until a screen closes and an effect plays that does without
+  // them. Until they are back only such effects play. A screen can open all the same.
+  void lend(size_t bytes);
+  bool lent() const { return lend_ && arena_.size == whole_ - lend_; }
+
   const char* playing() const;  // the effect's name, or "screen"
   // Whether the next frame may be drawn while the previous one is still being sent, by asking
   // for each row with Canvas::row.
@@ -40,6 +46,9 @@ struct Runner {
   enum class Style : uint8_t { Slam, Inverted, Lines, Scroll };
 
   void start(int index, uint32_t now_ms);
+  bool fits(int index) const;
+  int following(int index) const;
+  void make_room();
   bool switches() const { return stage_ == Stage::Full && stage_ms_ >= full_ms_ && target_ >= 0; }
   void step(uint32_t dt, uint32_t now_ms);
   void begin();
@@ -51,6 +60,8 @@ struct Runner {
 
   Canvas canvas_;
   Arena& arena_;
+  const size_t whole_ = arena_.size;
+  size_t lend_ = 0;
   Rng rng_;
   Effect* const* effects_;
   int count_;

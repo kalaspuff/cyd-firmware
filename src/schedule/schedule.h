@@ -101,6 +101,13 @@ struct HamburgTime {
 };
 HamburgTime hamburg_time(uint32_t unix_time);
 
+// What the first kHeaderSize bytes of a file say, before the rest is there: only open() checks that it's true.
+constexpr size_t kHeaderSize = 20;
+struct Header {
+  uint32_t size = 0, updated = 0;
+};
+Error read_header(const void* data, Header& header);
+
 uint32_t crc32(const void* data, size_t size);
 
 }  // namespace schedule

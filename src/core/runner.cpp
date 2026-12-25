@@ -32,6 +32,10 @@ constexpr Text TEXTS[] = {
 };
 constexpr int TEXT_COUNT = sizeof TEXTS / sizeof TEXTS[0];
 
+// The effects that need little of the arena, which play while part of it is lent. tests/test_runner.cpp
+// checks that they do.
+constexpr const char* LIGHT[] = {"logo", "scanner", "plasma", "tunnel", "blobs", "scroller", "rings"};
+
 // 0 to 65536, slow at the end or at the start.
 uint32_t part(uint32_t t, uint32_t of) { return t >= of ? 65536 : t * 65536 / of; }
 int ease_out(uint32_t t, uint32_t of, int whole) {
@@ -64,7 +68,7 @@ void Runner::tap(int x, int y) {
 
 void Runner::next(int kind) {
   if (!count_) return;
-  if (target_ < 0) target_ = (index_ + 1) % count_;
+  if (target_ < 0) target_ = following(index_);
   if (kind) asked_kind_ = kind;
 }
 
@@ -93,8 +97,43 @@ void Runner::restart() {
   open_screen_ = asked_text_ = false;
 }
 
+// --- Lending memory -----------------------------------------------------------------------------
+
+bool Runner::fits(int index) const {
+  for (const char* name : LIGHT)
+    if (!strcmp(effects_[index]->name(), name)) return true;
+  return false;
+}
+
+// The effect after this one, of those that may play now.
+int Runner::following(int index) const {
+  for (int i = 1; lend_ && i <= count_; i++)
+    if (fits((index + i) % count_)) return (index + i) % count_;
+  return (index + 1) % count_;
+}
+
+void Runner::lend(size_t bytes) {
+  if (bytes == lend_) return;
+  arena_.size = whole_;
+  lend_ = bytes < whole_ ? bytes : 0;
+}
+
+// Called between two frames: shrinks the arena once what plays can do without the rest, and sees to it that
+// this comes soon.
+void Runner::make_room() {
+  if (!lend_ || phase_ != Phase::Play) return;
+  const int light = following(target_ >= 0 ? target_ : index_);
+  if (!fits(light)) return;  // there is none
+  if (target_ >= 0 && !fits(target_)) target_ = light;
+  if (lent()) return;
+  if (fits(index_) && arena_.used <= whole_ - lend_) arena_.size = whole_ - lend_;
+  else if (target_ < 0) target_ = light;
+}
+
+// ------------------------------------------------------------------------------------------------
+
 void Runner::start(int index, uint32_t now_ms) {
-  index_ = index;
+  index_ = lent() && !fits(index) ? following(index) : index;
   phase_ = Phase::Play;
   phase_start_ = now_ms;
   target_ = -1, asked_kind_ = 0;
@@ -172,7 +211,7 @@ void Runner::begin() {
   } else if (!hold_) {
     const uint32_t t = last_ms_ - phase_start_;
     if (count_ > 1 && t >= effects_[index_]->duration_ms()) {
-      target_ = (index_ + 1) % count_;
+      target_ = following(index_);
       // About every second time, and rarely the same thing twice in a row.
       text_was_cover_ = rng_.below(4) < (text_was_cover_ ? 1 : 3);
       if (text_was_cover_) begin_text();
@@ -290,7 +329,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
     const bool stay = screen_->frame(ctx, canvas_, pal_, wall);
     pal_.set_fixed();
     if (count_ && (!stay || target_ >= 0)) {
-      if (target_ < 0) target_ = (index_ + 1) % count_;
+      if (target_ < 0) target_ = following(index_);
       phase_ = Phase::Play;
       still_ = true;
       deaf_ms_ = DEAF_MS;
@@ -298,6 +337,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
     return pal_;
   }
 
+  make_room();
   step(dt, now_ms);
   if (still_) return pal_;
   if (stage_ == Stage::Full) {

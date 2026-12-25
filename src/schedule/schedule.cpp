@@ -3,7 +3,7 @@
 namespace schedule {
 namespace {
 
-constexpr size_t kHeaderSize = 20, kTrackSize = 3, kTalkSize = 18, kChecksumSize = 4;
+constexpr size_t kTrackSize = 3, kTalkSize = 18, kChecksumSize = 4;
 constexpr uint8_t kNoTrack = 255;
 
 uint16_t u16(const uint8_t* p) { return uint16_t(p[0] | p[1] << 8); }
@@ -77,13 +77,24 @@ uint32_t crc32(const void* data, size_t size) {
   return ~crc;
 }
 
+Error read_header(const void* data, Header& header) {
+  const uint8_t* p = static_cast<const uint8_t*>(data);
+  header = {};
+  if (p[0] != '4' || p[1] != '0' || p[2] != 'C' || p[3] != '3') return Error::Magic;
+  if (u16(p + 4) != kVersion) return Error::Version;
+  const uint32_t size = u32(p + 8);
+  if (size < kHeaderSize + kChecksumSize || size > kMaxFileSize) return Error::Size;
+  header = {size, u32(p + 12)};
+  return Error::None;
+}
+
 Error Schedule::open(const void* data, size_t size) {
   *this = Schedule();
   const uint8_t* p = static_cast<const uint8_t*>(data);
   if (p == nullptr || size < kHeaderSize + kChecksumSize || size > kMaxFileSize) return Error::Size;
-  if (p[0] != '4' || p[1] != '0' || p[2] != 'C' || p[3] != '3') return Error::Magic;
-  if (u16(p + 4) != kVersion) return Error::Version;
-  if (u32(p + 8) != size) return Error::Size;
+  Header header;
+  if (const Error e = read_header(data, header); e != Error::None) return e;
+  if (header.size != size) return Error::Size;
   if (u32(p + size - kChecksumSize) != crc32(p, size - kChecksumSize)) return Error::Checksum;
 
   // The sections must fill the file exactly. The counts have 16 bits, so the sum can't overflow.
@@ -122,7 +133,7 @@ Error Schedule::open(const void* data, size_t size) {
   talks_ = talks;
   tracks_ = tracks;
   strings_ = strings;
-  updated_ = u32(p + 12);
+  updated_ = header.updated;
   return Error::None;
 }
 

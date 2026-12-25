@@ -4,6 +4,11 @@
 
 #include "check.h"
 #include "core/runner.h"
+#include "schedule/schedule.h"
+
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
+#endif
 
 namespace {
 
@@ -45,6 +50,73 @@ struct Panel final : Screen {
   }
   void tap(int, int) override { taps++, open_ = false; }
 };
+
+// Lends most of the arena, as TLS needs it, with the real effects.
+void lending() {
+  constexpr size_t LENT = 33 * 1024;  // NET_ROOM in src/hal/net.h
+  std::vector<uint8_t> pixels(size_t(W) * H);
+  std::vector<uint64_t> memory(ARENA_BYTES / 8);
+  const WallTime wall{schedule::kEventBegin + 50000, TimeTrust::Certain};
+  for (int first = 0; first < EFFECT_COUNT; first++) {
+    Arena arena(memory.data(), ARENA_BYTES);
+    Runner r(Canvas{pixels.data()}, arena, uint32_t(first + 1));
+    uint32_t now = 5;
+    const auto run = [&](uint32_t ms) {
+      for (const uint32_t end = now + ms; now < end; now += 40) {
+        r.frame(now, wall);
+        CHECK(!arena.overflowed);
+        // Whoever has it writes all over it.
+        if (r.lent()) {
+          CHECK(arena.size == ARENA_BYTES - LENT && arena.used <= arena.size);
+#if defined(__SANITIZE_ADDRESS__)
+          ASAN_UNPOISON_MEMORY_REGION(arena.base + arena.size, LENT);
+#endif
+          memset(arena.base + arena.size, int(now), LENT);
+        }
+      }
+    };
+    r.play(EFFECTS[first]->name());
+    run(1500);
+    CHECK(!r.lent());
+    r.lend(LENT);
+    CHECK(!r.lent());
+    uint32_t waited = 0;
+    while (!r.lent() && waited < 5000) run(40), waited += 40;
+    CHECK(waited < 5000);
+
+    // Whatever anybody asks for, and through every change of the effects.
+    if (first % 3 == 0) {
+      run(200000);
+    } else {
+      for (int i = 0; i < EFFECT_COUNT; i++) r.play(EFFECTS[i]->name()), run(2500), r.next(), run(2500);
+      r.restart(), r.play("greetings"), run(2500);
+    }
+    // The talks open and close all the same.
+    r.tap(1, 1), run(3000);
+    CHECK(!strcmp(r.playing(), "screen") && r.lent());
+    // Taken back while a screen is open, and asked for anew: only once that has closed.
+    r.lend(0), run(80);
+    CHECK(!r.lent() && arena.size == ARENA_BYTES);
+    r.lend(LENT), run(1000);
+    CHECK(!r.lent() && !strcmp(r.playing(), "screen"));
+    r.tap(W - 5, 5), run(4000);
+    CHECK(r.lent());
+    // And everything plays again afterwards.
+    r.lend(0);
+    r.play("greetings"), run(3000);
+    CHECK(!strcmp(r.playing(), "greetings"));
+  }
+
+  // Without an effect that can do without it, it never comes, and nothing changes.
+  Solid a("a", 255, false), b("b", 128, true);
+  Effect* const effects[] = {&a, &b};
+  Arena arena(memory.data(), ARENA_BYTES);
+  Runner r(Canvas{pixels.data()}, arena, 1, effects, 2, nullptr);
+  r.lend(LENT);
+  for (uint32_t t = 0; t < 1900; t += 40) r.frame(t, wall);
+  CHECK(!r.lent());
+  CHECK(a.starts == 1);
+}
 
 }  // namespace
 
@@ -173,5 +245,6 @@ int main() {
   empty.next();
   empty.frame(0, wall);
   arena.reset();
+  lending();
   return check_result();
 }
