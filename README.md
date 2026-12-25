@@ -63,7 +63,7 @@ uvx --from pyserial pyserial-miniterm -e PORT 460800
 | picture is upside down | `flip` (or hold BOOT) |
 | taps land in the wrong place | `touch`, see below |
 
-To calibrate touch, with the picture not flipped: tap near the left edge, type `touch` and note the first number after `last_raw`. Do the same at the right edge (first number), the top and the bottom (second number). Then enter `touch LEFT RIGHT TOP BOTTOM` with those four. The default is `touch 200 3700 240 3800`.
+To calibrate touch, with the picture not flipped: type `touch 20`, then tap close to the left edge, the right edge, the top and the bottom within 20 seconds. Each tap prints a line with two numbers after `raw`. Take the first one of the left and right taps and the second one of the top and bottom taps, and enter `touch LEFT RIGHT TOP BOTTOM` with those four. The default is `touch 107 3700 422 3604`.
 
 ## If something goes wrong at the event
 
