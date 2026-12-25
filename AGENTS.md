@@ -14,6 +14,7 @@ build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole l
 build/sim --effect rings --flash "1000:HACK THE PLANET" --to 3500 --gif build/out/flash.gif
 build/sim --effect rings --next 1000:iris --to 2500 --gif build/out/iris.gif
 build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
+build/sim --alert 1000:5 --to 24000 --gif build/out/alert.gif     # the next talks' alert, as if 5 minutes before
 build/sim --schedule FILE --trust uncertain ...   # other talks; a clock that is only a guess; --wifi: it looks for one
 ```
 
@@ -23,14 +24,14 @@ The firmware needs PlatformIO (`uv tool install platformio`):
 pio run                  # .pio/build/cyd/firmware.factory.bin, which flashes at offset 0
 make fake && tools/test_cyd.py   # test tools/cyd.py against the console on a pseudo-terminal
 export CYD_PORT=...      # a serial port, or a pyserial URL such as rfc2217://host:2217
-tools/cyd.py --help      # flash, backup, shot, tap, fx, next, text, bench, time, info, log; `run` does several at once
+tools/cyd.py --help      # flash, backup, shot, tap, fx, next, text, alert, bench, time, info, log; `run` does several at once
 ```
 
 ## Layout
 
 - `src/core/`: portable C++17, no Arduino or ESP-IDF: canvas, palette, arena, random numbers, sines, `Effect`, `Screen`, the runner, and the `Overlay` of transitions and texts.
 - `src/effects/`: one `fx_<name>.cpp` per effect, listed in `registry.cpp`. Portable.
-- `src/ui/`: the talks screens, `talks.cpp`. `ui.cpp` says which `Screen` a tap opens. Portable.
+- `src/ui/`: the talks screens, `talks.cpp`, and the talk alerts, `alert.cpp`. `ui.cpp` says which `Screen` a tap opens. Portable.
 - `src/schedule/`: the schedule's format, reader and now/next queries. Portable.
 - `src/assets/`: generated fonts and pictures.
 - `src/net/`: decides when and how to get the time and schedule changes, and what to believe. Portable: `updater.h` says what it needs of the hardware (`Link`).
@@ -79,6 +80,12 @@ The talks screens (`src/ui/talks.cpp`) draw everything anew each frame. A target
 - Running out of memory must end in a reason, never in a restart. `Updater` checks before the radio, the join and the download that there is enough. After that WiFi and lwIP drop packets rather than take the last 4 KB (`PACKET_FLOOR` in `src/hal/radio.h`), because lwIP restarts the ESP32 when it can't have even 16 bytes. Some of ESP-IDF's convenience functions abort when they fail, such as `esp_netif_create_default_wifi_sta()`: call what is inside them instead.
 - `radio_begin()` takes 13 KB for lwIP, the event loop and the one network interface at boot, and keeps them: lwIP can't be stopped, and loses 40 bytes with each interface that goes. A try gives back all it takes.
 - `tests/test_net.cpp` plays a network that is slow, absent, strange or hostile. The real TLS runs in QEMU: `-nic user,model=open_eth` gives `pio run -e qemu` a network, and `wifi try` starts.
+
+## The talk alerts
+
+`TalkAlert` (`src/ui/alert.cpp`) is an `Interruption` (`src/core/screen.h`): the runner asks it before each frame whether an alert is due, and plays it like an effect, after a transition. It remembers which alerts it has shown, so none comes twice when the clock changes. Its texts are copied into the arena, so a new schedule may arrive meanwhile.
+
+The board is made of `Row`s of `Flap`s: `send()` turns a flap to another letter, and only flaps that move are painted. Letters are at most 7 dots wide; `NARROW` redraws the wider ones. `tests/test_alert.cpp` plays the alerts of the whole congress, and `tests/test_flicker.cpp` measures some of them.
 
 ## The device
 

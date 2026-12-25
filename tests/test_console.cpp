@@ -62,6 +62,8 @@ struct Device final : ConsoleDevice {
   Overlay overlay;
   void next(int k) override { kind = k; }
   bool flash(const char* t) override { return text = t ? t : "any", text.size() < 30; }
+  int minutes = 0;
+  void alert(int m) override { minutes = m; }
   void play(const char*) override {}
   WallTime time() override { return {set, set ? TimeTrust::Certain : TimeTrust::None}; }
   void set_time(int64_t t) override { set = t; }
@@ -98,7 +100,7 @@ int main() {
   CHECK(say("info\r\n") == "version test\nfps 1\nok\n");
   CHECK(say("tap 10 20\n") == "ok\n" && d.taps == 1);
   for (const char* bad : {"tap 10\n", "tap 320 0\n", "tap 1 2 3\n", "tap -1 2\n", "tap 99999999999999999999 1\n", "fx nothing\n",
-                          "time 5\n", "next nothing\n", "flash A TEXT THAT IS LONGER THAN THE SCREEN\n", "nonsense\n", "pull 0\n", "bench 5\n"})
+                          "time 5\n", "next nothing\n", "alert 0\n", "alert 100\n", "alert soon\n", "flash A TEXT THAT IS LONGER THAN THE SCREEN\n", "nonsense\n", "pull 0\n", "bench 5\n"})
     CHECK(say(bad).rfind("err ", 0) == 0);
   CHECK(say(std::string(500, 'x') + "\n").empty() && say("\n").empty());
   CHECK(say("time 1798379600\n") == "ok\n" && say("time\n") == "1798379600 certain\nok\n");
@@ -107,6 +109,8 @@ int main() {
   CHECK(say("next\n") == "ok\n" && d.kind == 0 && say("next cube\n") == "ok\n" && d.kind == Overlay::Cube);
   CHECK(say("next flash\n") == "ok\n" && d.kind == Overlay::Text);
   CHECK(say("flash\n") == "ok\n" && d.text == "any" && say("flash  Hello you \n") == "ok\n" && d.text == "Hello you");
+
+  CHECK(say("alert\n") == "ok\n" && d.minutes == 10 && say("alert 5\n") == "ok\n" && d.minutes == 5);
 
   // With a checksum. The second time only the answer is repeated.
   CHECK(say("garbage" + frame("7 tap 1 2")) == frame("7 ok 0") && d.taps == 2);

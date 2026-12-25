@@ -6,8 +6,8 @@
 
 struct Runner {
   Runner(Canvas canvas, Arena& arena, uint32_t seed, Effect* const* effects = EFFECTS, int count = EFFECT_COUNT,
-         Screen* screen = tap_screen())
-      : canvas_(canvas), arena_(arena), rng_(seed), order_(seed * 0x9E3779B9u), effects_(effects), count_(count), screen_(screen) {}
+         Screen* screen = tap_screen(), Interruption* alert = talk_alert())
+      : canvas_(canvas), arena_(arena), rng_(seed), order_(seed * 0x9E3779B9u), effects_(effects), count_(count), screen_(screen), alert_(alert) {}
 
   // Draws the next frame into the canvas, and returns the palette to show it with. now_ms may
   // start anywhere and may wrap.
@@ -25,7 +25,8 @@ struct Runner {
   // Shows a text over the effect, or a random one: false if it's too long. If something else is
   // under way, it comes after that.
   bool flash(const char* text = nullptr);
-  void restart();                     // after someone else drew
+  void announce(int minutes) { if (alert_) alert_->ask(minutes); }  // the next talks, whatever the time
+  void restart();                     // before someone else uses the arena or the canvas, and after
   void hold(bool on) { hold_ = on; }  // stay on one effect, without texts
 
   // Lends the canvas to someone who needs memory for some seconds, or takes it back. It's free once
@@ -48,6 +49,10 @@ struct Runner {
   enum class Stage : uint8_t { Idle, Cover, Full, Uncover };
   enum class Style : uint8_t { Slam, Inverted, Lines, Scroll };
 
+  // The index of what interrupts the loop, which goes on afterwards with the effect that follows.
+  static constexpr int ALERT = 1 << 20;
+  Effect& effect() const { return index_ == ALERT ? *alert_ : *effects_[index_]; }
+
   void start(int index, uint32_t now_ms);
   int following();
   bool switches() const { return stage_ == Stage::Full && stage_ms_ >= full_ms_ && target_ >= 0 && !lent(); }
@@ -68,6 +73,7 @@ struct Runner {
   Effect* const* effects_;
   int count_;
   Screen* screen_;
+  Interruption* alert_;
 
   Phase phase_ = Phase::Boot;
   bool hold_ = false;
@@ -75,7 +81,9 @@ struct Runner {
   bool lend_ = false;     // somebody asks for the canvas
   bool covered_ = false;  // the text that covers it is there for that, so the canvas may hold anything
   bool still_ = false;  // the screen has closed: its last picture waits to be covered
-  int index_ = 0;       // the effect that plays
+  int index_ = 0;       // the effect that plays, or ALERT
+  int looped_ = 0;      // the last one that wasn't ALERT
+  Interruption::Due due_ = Interruption::Due::No;
   int target_ = -1;     // the effect that comes next, or -1
   uint32_t phase_start_ = 0, last_ms_ = 0;
   Palette pal_{};

@@ -13,6 +13,12 @@
 // unchanged until another one has been given and the screen has opened again.
 void talks_use_schedule(const schedule::Schedule* s);
 
+// The schedule that counts now. Its texts stay where they are until the next one arrives.
+const schedule::Schedule& talks_schedule();
+uint8_t hall_color(schedule::Room room);
+// The next time the screen opens, it shows the talk that starts then in that hall. Only for the task that draws.
+void talks_open_at(schedule::Room room, uint32_t start);
+
 struct TalksScreen final : Screen {
   static constexpr uint32_t TIMEOUT_MS = 25000;  // without a tap: back to the effects
 
@@ -74,7 +80,6 @@ struct TalksScreen final : Screen {
   bool time_chosen() const;
 
   Canvas* canvas_ = nullptr;
-  schedule::Schedule built_in_;
   const schedule::Schedule* schedule_ = nullptr;
   Title* titles_ = nullptr;  // one for each hall, in the arena
 

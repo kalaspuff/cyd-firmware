@@ -37,6 +37,7 @@ Times are milliseconds since the start. Folders are created as needed.
   --tap MS:X,Y      tap the screen; may be given several times
   --next MS[:NAME]  play the next effect, with that transition: iris, blinds, wipe, tiles, dissolve, cube, flash
   --flash MS[:TEXT] show a text
+  --alert MS[:MINUTES]  announce the next talks, as if they started in 10 minutes
   --now TIME        the wall clock at 0 ms (2026-12-27T14:20:00+01:00)
   --trust TRUST     how far the clock can be trusted: certain (default), uncertain or none
   --wifi            as if the CYD were looking for the WiFi
@@ -133,7 +134,7 @@ FILE* ffmpeg(const std::string& path, long fps, const char* options) {
 
 struct Event {
   uint32_t t_ms;
-  enum { Tap, Next, Flash } what;
+  enum { Tap, Next, Flash, Alert } what;
   int x, y;
   std::string text;
 };
@@ -192,6 +193,9 @@ int main(int argc, char** argv) {
       int used = 0;
       if (sscanf(v, "%u:%d,%d%n", &tap.t_ms, &tap.x, &tap.y, &used) != 3 || v[used]) die("--tap needs MS:X,Y");
       events.push_back(tap);
+    } else if (a == "--alert") {
+      const std::string s = v, at = s.substr(0, s.find(':'));
+      events.push_back({uint32_t(number(a, at.c_str(), 0, 86400000)), Event::Alert, at == s ? 10 : int(number(a, v + at.size() + 1, 1, 99)), 0, ""});
     } else if (a == "--next" || a == "--flash") {
       const std::string s = v, at = s.substr(0, s.find(':'));
       Event e{uint32_t(number(a, at.c_str(), 0, 86400000)), a == "--next" ? Event::Next : Event::Flash, 0, 0, s.substr(std::min(s.size(), at.size() + 1))};
@@ -245,6 +249,7 @@ int main(int argc, char** argv) {
       const Event& e = events[next_event];
       if (e.what == Event::Tap) runner.tap(e.x, e.y);
       else if (e.what == Event::Next) runner.next(e.x);
+      else if (e.what == Event::Alert) runner.announce(e.x);
       else if (!runner.flash(e.text.empty() ? nullptr : e.text.c_str())) die("too long for the screen: " + e.text);
     }
     const auto before = std::chrono::steady_clock::now();
