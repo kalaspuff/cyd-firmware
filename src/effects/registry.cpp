@@ -31,7 +31,8 @@
   X(blocks) \
   X(knot) \
   X(twister) \
-  X(life)
+  X(life) \
+  X(sand)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)
