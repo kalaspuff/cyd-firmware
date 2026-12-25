@@ -17,6 +17,7 @@ first that fails. Commands:
   tap X Y             tap the screen (0-319, 0-239)
   fx NAME|next        play an effect; `effects` lists them
   next [TRANSITION]   play the next effect: iris, blinds, wipe, tiles, dissolve, cube, or flash for a text
+  alert [MINUTES]     announce the next talks now, as if they started in 10 minutes
   text [TEXT]         show a text over the effect (the console's `flash`, which is another thing here)
   bench [MS|last]     time each effect for MS milliseconds (2000), or show the last result again
   time [UNIX]         set the clock to this computer's, or to the time given

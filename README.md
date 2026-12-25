@@ -9,6 +9,7 @@ Firmware that turns a CYD, a cheap ESP32 board with a 320x240 touch display, int
 <img src="docs/scanner.png" width="320" alt="The citizen scanner: too many opinions">
 <img src="docs/cyber.png" width="320" alt="CYBER CYBER CYBER, black on yellow">
 <img src="docs/talks.png" width="320" alt="The talks in all five halls">
+<img src="docs/alert.png" width="320" alt="A split-flap board: fork, 14:20, in 5 minutes, Celestial navigation with lots of math">
 </p>
 
 ## Use it
@@ -26,6 +27,7 @@ Firmware that turns a CYD, a cheap ESP32 board with a 320x240 touch display, int
 - The **German flag** marks a talk in German. The schedule holds the talks in English, plus four German events: Opening Ceremony, Closing Ceremony, Hacker Jeopardy and Security Nightmares. So a hall without a talk here isn't necessarily free.
 - **Set the clock:** pick the day, set the time in Hamburg with **+** and **−**, then tap the green bar at the bottom.
 - **WiFi:** at 40C3 the CYD joins the open `40C3-legacy` network for a few seconds every half an hour, sets its clock and fetches changes of the schedule. Big yellow texts play while it does. It works without WiFi too.
+- **Talk alerts:** 10 and 5 minutes before talks start, a departures board interrupts the effects and shows the hall, time, title and speakers. The yellow one is the last call. A tap opens the talk that is on it. Alerts come only when the clock is right, and never over the talks screens: if you close those within two minutes, a missed alert comes then.
 - **BOOT button:** a short press plays the next effect (from the talks too), a long one turns the picture upside down.
 
 ## Put it on a CYD

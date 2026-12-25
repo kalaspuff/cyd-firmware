@@ -40,6 +40,12 @@ constexpr int FIRST_DAY = 27, LAST_DAY = 30;
 
 std::atomic<const schedule::Schedule*> given{nullptr};
 
+// The talk that the screen opens with, if start isn't 0.
+struct {
+  Room room;
+  uint32_t start;
+} opens_at{Room::Access, 0};
+
 const char* weekday(uint32_t t) {
   static const char* const names[] = {"Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"};  // 1970 began on a Thursday
   return names[(t + 3600) / 86400 % 7];
@@ -130,14 +136,22 @@ int part(const Talk& t, uint32_t now, int of) {
 
 void talks_use_schedule(const schedule::Schedule* s) { given = s; }
 
+const schedule::Schedule& talks_schedule() {
+  static schedule::Schedule built_in;
+  const schedule::Schedule* s = given;
+  if (s && s->count()) return *s;
+  if (!built_in.count()) built_in.open(schedule::kBuiltIn, schedule::kBuiltInSize);
+  return built_in;
+}
+
+uint8_t hall_color(Room room) { return HALL_COLOR[int(room)]; }
+
+void talks_open_at(Room room, uint32_t start) { opens_at = {room, start}; }
+
 // ------------------------------------------------------------------------------ What a tap does
 
 void TalksScreen::open(FrameCtx& ctx, Canvas&, Palette& pal, const WallTime& wall) {
-  schedule_ = given;
-  if (!schedule_ || !schedule_->count()) {
-    if (!built_in_.count()) built_in_.open(schedule::kBuiltIn, schedule::kBuiltInSize);
-    schedule_ = &built_in_;
-  }
+  schedule_ = &talks_schedule();
   pal.set(FLAG_RED, 0xDD0000);
   pal.set(FLAG_GOLD, 0xFFCC00);
   titles_ = ctx.arena.make<Title>(schedule::kRooms);
@@ -147,6 +161,14 @@ void TalksScreen::open(FrameCtx& ctx, Canvas&, Palette& pal, const WallTime& wal
   cramped_ = false;
   asked_ = wall.trust == TimeTrust::None;
   go(asked_ ? View::Clock : View::Halls);
+  for (int i = 0; !asked_ && opens_at.start && i < schedule_->count(opens_at.room); i++) {
+    if (schedule_->talk(opens_at.room, i).start != opens_at.start) continue;
+    room_ = opens_at.room;
+    go(View::Hall);
+    picked_ = i;
+    break;
+  }
+  opens_at.start = 0;
 }
 
 void TalksScreen::go(View view) {

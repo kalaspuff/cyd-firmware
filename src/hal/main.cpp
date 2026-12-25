@@ -29,8 +29,8 @@ std::atomic<uint32_t> boot_ms{0};
 // --- What other tasks ask of the one that draws -------------------------------------------------
 
 struct Event {
-  enum Kind : uint8_t { Tap, Next, Play, Flash, Freeze, Bench, EndBench } kind;
-  int x, y;          // Tap; Next: which transition; Bench: which effect, how long
+  enum Kind : uint8_t { Tap, Next, Play, Flash, Alert, Freeze, Bench, EndBench } kind;
+  int x, y;          // Tap; Next: which transition; Alert: minutes; Bench: which effect, how long
   const char* name;  // Play; Flash: nullptr for any text
 };
 QueueHandle_t events;
@@ -75,6 +75,7 @@ uint32_t timed(Canvas& canvas, bool races, Draw draw) {
 void bench(int index, uint32_t ms) {
   bench_result = {};
   if (runner->lent()) return;  // the canvas isn't ours
+  runner->restart();           // whatever plays loses its memory
   Effect& effect = *EFFECTS[index];
   Canvas& canvas = runner->canvas();
   static Palette pal;
@@ -114,6 +115,7 @@ void handle(const Event& e) {
       runner->flash(e.name);
       xSemaphoreGive(answered);
       return;
+    case Event::Alert: runner->announce(e.x); return;
     case Event::Freeze:
       xSemaphoreGive(answered);
       while (frozen) delay(2);
@@ -202,6 +204,7 @@ struct Device final : ConsoleDevice {
   void tap(int x, int y) override { post_tap(x, y); }
   void next(int kind) override { post({Event::Next, kind, 0, nullptr}); }
   void play(const char* name) override { post({Event::Play, 0, 0, name}); }
+  void alert(int minutes) override { post({Event::Alert, minutes, 0, nullptr}); }
   bool flash(const char* text) override {
     // The text is the console's, so this waits until the runner has read it.
     return (!text || BigText().set(text)) && ask({Event::Flash, 0, 0, text}, 1000);

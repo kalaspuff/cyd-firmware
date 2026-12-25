@@ -36,6 +36,7 @@ struct ConsoleDevice {
   virtual void tap(int x, int y) = 0;
   virtual void next(int kind) = 0;  // an Overlay::Kind, or 0 for any transition
   virtual bool flash(const char* text) = 0;  // nullptr for any text; false when it's too long
+  virtual void alert(int minutes) = 0;  // announces the next talks, whatever the time
   virtual void play(const char* name) = 0;  // the name exists
   virtual WallTime time() = 0;
   virtual void set_time(int64_t unix_s) = 0;

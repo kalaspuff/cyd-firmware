@@ -28,5 +28,25 @@ struct Screen {
   ~Screen() = default;
 };
 
+// What interrupts the loop when it's time: the talk alerts. It plays like an effect, for as long as
+// duration_ms() says, and nothing cuts into it but a tap or the next effect.
+struct Interruption : Effect {
+  enum class Due : uint8_t {
+    No,
+    Soon,  // nothing else may begin
+    Now,   // until it starts
+  };
+  // The runner asks before each frame while effects play, and when a screen closes.
+  virtual Due due(const WallTime&) = 0;
+  virtual void ask(int minutes) = 0;     // to come now, as if that many minutes were left
+  virtual void tapped(int x, int y) = 0;  // the tap screen opens next
+
+ protected:
+  ~Interruption() = default;
+};
+
+// From src/ui/alert.cpp.
+Interruption* talk_alert();
+
 // The screen that a tap opens, from src/ui/ui.cpp, or nullptr: then a tap plays the next effect.
 Screen* tap_screen();

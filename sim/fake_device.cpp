@@ -77,6 +77,7 @@ struct Fake final : ConsoleDevice {
   void tap(int x, int y) override { taps++, last_x = x, last_y = y, runner.tap(x, y); }
   void next(int kind) override { runner.next(kind); }
   bool flash(const char* text) override { return runner.flash(text); }
+  void alert(int minutes) override { runner.announce(minutes); }
   void play(const char* name) override { runner.play(name); }
   WallTime time() override { return clock_now(); }
   void set_time(int64_t unix_s) override { clock_set(unix_s * 1000); }
