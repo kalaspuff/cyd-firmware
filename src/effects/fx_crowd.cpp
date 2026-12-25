@@ -66,6 +66,7 @@ struct Crowd final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "crowd"; }
+  Group group() const override { return Group::Citizens; }
   uint32_t duration_ms() const override { return LENGTH; }
   void start(FrameCtx& ctx, Canvas& canvas, Palette&) override {
     s = ctx.arena.make<State>();

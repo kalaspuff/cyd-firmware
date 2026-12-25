@@ -56,11 +56,11 @@ Includes start at `src`: `#include "core/effect.h"`. `make` picks up new `.cpp` 
 - The runner puts an `Overlay` (`src/core/overlay.h`) over the effect: a mask between two effects, or a text. It is painted row by row where the strips are made, on core 0, and never into the canvas. So the old effect moves on while it is covered, the new one starts while everything is covered and moves as it appears, and a text leaves the effect as it was.
 - `strip_us` in the console's `info` says how long the slowest strip took, mask included. It must stay well below the 1024 us that sending one takes.
 - To add a mask, give it a kind, a name and a function in `overlay.cpp`. To add a text, add it to `TEXTS` in `runner.cpp`.
-- This hangs in a crowd: light and dark must never change more than three times in any second. `tests/test_flicker.cpp` measures the whole loop with every effect, and masks and texts over black and white.
+- This hangs in a crowd: light and dark must never change more than three times in any second. `tests/test_flicker.cpp` measures the whole loop, every pair of effects that can follow each other, and masks and texts over black and white.
 
 ## Write an effect
 
-Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>)` to `registry.cpp`. `duration_ms()` sets how long it plays (20 seconds by default). `src/effects/dither.h` has the thresholds for ordered dithering, which suits the style better than smooth blends. Look at a contact sheet, at a frame at 100% and enlarged, then run `make test`.
+Copy `src/effects/fx_rings.cpp` to `fx_<name>.cpp`, rename it, and add `X(<name>)` to `registry.cpp`. `duration_ms()` sets how long it plays (20 seconds by default), and `group()` what it looks like: the logo plays first, then the runner shuffles the others, and keeps two of a group apart. `src/effects/dither.h` has the thresholds for ordered dithering, which suits the style better than smooth blends. Look at a contact sheet, at a frame at 100% and enlarged, then run `make test`.
 
 The names that `greetings` shows are in the list at the top of `fx_greetings.cpp`: add a line to greet someone else.
 

@@ -59,6 +59,7 @@ struct Blobs final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "blobs"; }
+  Group group() const override { return Group::Citizens; }
   bool races_beam() const override { return true; }
 
   void start(FrameCtx& ctx, Canvas&, Palette& pal) override {

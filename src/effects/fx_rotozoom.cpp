@@ -35,6 +35,7 @@ struct Rotozoom final : Effect {
   uint8_t* sheet = nullptr;
 
   const char* name() const override { return "rotozoom"; }
+  Group group() const override { return Group::Pattern; }
   bool races_beam() const override { return true; }
   uint32_t duration_ms() const override { return FIRST_MS + 3 * DIVE_MS + 1500; }
 

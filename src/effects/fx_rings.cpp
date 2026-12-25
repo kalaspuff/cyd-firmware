@@ -18,6 +18,7 @@ struct Rings final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "rings"; }
+  Group group() const override { return Group::Pattern; }
   bool races_beam() const override { return true; }
 
   void start(FrameCtx& ctx, Canvas&, Palette& pal) override {

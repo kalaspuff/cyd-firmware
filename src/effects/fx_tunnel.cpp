@@ -39,6 +39,7 @@ struct Tunnel final : Effect {
   State* s = nullptr;
 
   const char* name() const override { return "tunnel"; }
+  Group group() const override { return Group::Flight; }
   bool races_beam() const override { return true; }
 
   void start(FrameCtx& ctx, Canvas&, Palette& pal) override {

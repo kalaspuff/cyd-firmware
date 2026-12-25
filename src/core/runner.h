@@ -7,7 +7,7 @@
 struct Runner {
   Runner(Canvas canvas, Arena& arena, uint32_t seed, Effect* const* effects = EFFECTS, int count = EFFECT_COUNT,
          Screen* screen = tap_screen(), Interruption* alert = talk_alert())
-      : canvas_(canvas), arena_(arena), rng_(seed), effects_(effects), count_(count), screen_(screen), alert_(alert) {}
+      : canvas_(canvas), arena_(arena), rng_(seed), order_(seed * 0x9E3779B9u), effects_(effects), count_(count), screen_(screen), alert_(alert) {}
 
   // Draws the next frame into the canvas, and returns the palette to show it with. now_ms may
   // start anywhere and may wrap.
@@ -17,7 +17,9 @@ struct Runner {
 
   // Goes to the open screen, or opens it. Just after it opened or closed, a tap doesn't count.
   void tap(int x, int y);
-  // Plays the next effect, after a transition: one of Overlay::Kind, or a random one.
+  // Plays the next effect, after a transition: one of Overlay::Kind, or a random one. The first
+  // effect plays first, then the others in a random order: each once in a round, and never two of
+  // the same group in a row, if that's possible.
   void next(int kind = Overlay::None);
   bool play(const char* name);  // plays that effect, after a transition; false if there is none
   // Shows a text over the effect, or a random one: false if it's too long. If something else is
@@ -50,9 +52,9 @@ struct Runner {
   // The index of what interrupts the loop, which goes on afterwards with the effect that follows.
   static constexpr int ALERT = 1 << 20;
   Effect& effect() const { return index_ == ALERT ? *alert_ : *effects_[index_]; }
-  int following() const { return (looped_ + 1) % count_; }
 
   void start(int index, uint32_t now_ms);
+  int following();
   bool switches() const { return stage_ == Stage::Full && stage_ms_ >= full_ms_ && target_ >= 0 && !lent(); }
   void step(uint32_t dt, uint32_t now_ms);
   void begin();
@@ -66,6 +68,8 @@ struct Runner {
   Canvas canvas_;
   Arena& arena_;
   Rng rng_;
+  Rng order_;  // for the order alone, so that it depends on nothing but the seed
+  uint64_t played_ = 0;  // in this round: a bit for each effect
   Effect* const* effects_;
   int count_;
   Screen* screen_;

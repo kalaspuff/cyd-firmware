@@ -1,5 +1,6 @@
-// The effects, in the order they play. To add one, add a line to ALL_EFFECTS with the name that
-// its file ends with: X(name) stands for `extern Effect& fx_name;` in src/effects/fx_name.cpp.
+// The effects. The first one plays when the device starts, and the runner shuffles the others
+// (see Group in core/effect.h). To add one, add a line to ALL_EFFECTS with the name that its file
+// ends with: X(name) stands for `extern Effect& fx_name;` in src/effects/fx_name.cpp.
 #include "core/effect.h"
 
 #define ALL_EFFECTS(X) \
@@ -22,7 +23,8 @@
   X(kefrens) \
   X(water) \
   X(warp) \
-  X(citizen3d)
+  X(citizen3d) \
+  X(btx)
 
 #define DECLARE(name) extern Effect& fx_##name;
 ALL_EFFECTS(DECLARE)

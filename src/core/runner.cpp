@@ -63,6 +63,35 @@ void Runner::tap(int x, int y) {
   else next();
 }
 
+// Picks the effect that comes next, from those that haven't played in this round.
+int Runner::following() {
+  const uint64_t all = ~0ull >> (64 - count_);
+  if (played_ == all) played_ = 0;
+  int left = 0, of_group[int(Group::Count)] = {};
+  for (int i = 0; i < count_; i++)
+    if (!(played_ >> i & 1)) left++, of_group[int(effects_[i]->group())]++;
+
+  // Whether a group would have too many left to keep them apart, once this group has its turn.
+  auto stuck = [&](Group turn) {
+    for (int g = 1; g < int(Group::Count); g++) {
+      const bool now = g == int(turn);
+      if (of_group[g] - now > (left - now) / 2) return true;
+    }
+    return false;
+  };
+  const Group before = effects_[looped_]->group();
+  int best = looped_, best_rank = 0;
+  uint32_t ties = 0;
+  for (int i = 0; i < count_; i++) {
+    if (played_ >> i & 1 || i == looped_) continue;
+    const Group g = effects_[i]->group();
+    const int rank = g != Group::None && g == before ? 1 : stuck(g) ? 2 : 3;
+    if (rank > best_rank) best_rank = rank, ties = 0;
+    if (rank == best_rank && !order_.below(++ties)) best = i;
+  }
+  return best;
+}
+
 void Runner::next(int kind) {
   if (!count_) return;
   if (target_ < 0) target_ = following();
@@ -98,7 +127,7 @@ void Runner::restart() {
 
 void Runner::start(int index, uint32_t now_ms) {
   index_ = index;
-  if (index != ALERT) looped_ = index;
+  if (index != ALERT) looped_ = index, played_ |= 1ull << index;
   phase_ = Phase::Play;
   phase_start_ = now_ms;
   target_ = -1, asked_kind_ = 0;
