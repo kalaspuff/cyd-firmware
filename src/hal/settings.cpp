@@ -55,3 +55,21 @@ void settings_save_clock(int64_t unix_s) {
   p.putLong64("clock", unix_s);
   p.end();
 }
+
+net::Network settings_load_network() {
+  net::Network n;
+  Preferences p;
+  if (!p.begin(SPACE, false)) return n;
+  if (p.isKey("ssid")) p.getString("ssid", n.ssid, sizeof n.ssid);
+  if (p.isKey("password")) p.getString("password", n.password, sizeof n.password);
+  p.end();
+  return n;
+}
+
+void settings_save_network(const net::Network& n) {
+  Preferences p;
+  if (!p.begin(SPACE, false)) return;
+  p.putString("ssid", n.ssid);
+  p.putString("password", n.password);
+  p.end();
+}

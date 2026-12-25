@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <initializer_list>
 
 #include "core/wire.h"
 
@@ -132,7 +131,8 @@ void Console::execute(char* text) {
   // These only tell something, so a repeated one can run again.
   if (is("help") || is("effects") || is("info") || (is("time") && !*args) || (is("bench") && !strcmp(args, "last"))) {
     if (is("help")) {
-      for (const char* list : {HELP, device_.help()}) {
+      const char* list = HELP;
+      for (int part = 0; list; list = device_.help(part++)) {
         while (list && *list) {
           const char* end = strchr(list, '\n');
           line("%.*s", int(end ? end - list : long(strlen(list))), list);
@@ -152,6 +152,8 @@ void Console::execute(char* text) {
     }
     return finish(nullptr);
   }
+
+  if (device_.tell(*this, text, args)) return finish(nullptr);
 
   // Already done, but the answer got lost. A shot that ended since then is taken anew.
   if (seq_ && seq_ == last_seq_ && (!is("shot") || frozen_ || last_error_)) {

@@ -12,6 +12,7 @@
 
 #include "clock.h"
 #include "core/runner.h"
+#include "net/net.h"
 #include "png.h"
 #include "schedule/schedule.h"
 #include "ui/talks.h"
@@ -38,6 +39,7 @@ Times are milliseconds since the start. Folders are created as needed.
   --flash MS[:TEXT] show a text
   --now TIME        the wall clock at 0 ms (2026-12-27T14:20:00+01:00)
   --trust TRUST     how far the clock can be trusted: certain (default), uncertain or none
+  --wifi            as if the CYD were looking for the WiFi
   --schedule FILE   the talks, instead of the built-in ones (see tools/schedule/build.py)
   --seed N          the random seed (1)
 )";
@@ -148,6 +150,10 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--help" || a == "-h") return fputs(USAGE, stdout), 0;
+    if (a == "--wifi") {
+      net::set_looking(true);
+      continue;
+    }
     if (a == "--list") {
       for (int k = 0; k < EFFECT_COUNT; k++) printf("%s\n", EFFECTS[k]->name());
       return 0;

@@ -11,6 +11,7 @@
 #include "core/runner.h"
 #include "hal/clock.h"
 #include "hal/display.h"
+#include "hal/net.h"
 #include "hal/pins.h"
 #include "hal/settings.h"
 #include "hal/touch.h"
@@ -72,6 +73,8 @@ uint32_t timed(Canvas& canvas, bool races, Draw draw) {
 }
 
 void bench(int index, uint32_t ms) {
+  bench_result = {};
+  if (runner->lent()) return;  // the canvas isn't ours
   Effect& effect = *EFFECTS[index];
   Canvas& canvas = runner->canvas();
   static Palette pal;
@@ -189,6 +192,7 @@ struct Device final : ConsoleDevice {
     out.line("heap_block %u", unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
     out.line("heap_least %u", unsigned(esp_get_minimum_free_heap_size()));
     out.line("stack_free %u", unsigned(uxTaskGetStackHighWaterMark(drawing_task)));
+    out.line("net_stack_free %u", net_stack_free());
     out.line("reset %s", reset_reason());
     out.line("uptime_s %u", unsigned(millis() / 1000));
     out.line("boot_ms %u", unsigned(boot_ms));
@@ -219,10 +223,11 @@ struct Device final : ConsoleDevice {
   bool bench(int effect, uint32_t ms, BenchResult& result) override {
     if (!ask({Event::Bench, effect, int(ms), nullptr}, ms + 10000)) return false;
     result = bench_result;
-    return true;
+    return result.frames > 0;
   }
   void end_bench() override { post({Event::EndBench, 0, 0, nullptr}); }
 
+  bool tell(Console& out, const char* name, const char* args) override { return net_tell(out, name, args); }
   bool command(Console& out, const char* name, const char* args, const char*& error) override {
     if (!strcmp(name, "light")) {
       int percent, used = 0;
@@ -258,12 +263,13 @@ struct Device final : ConsoleDevice {
       out.line("edges %d %d %d %d", settings.touch.left, settings.touch.right, settings.touch.top, settings.touch.bottom);
       if (!*args) return true;
     } else {
-      return false;
+      return net_command(name, args, error);
     }
     settings_save(settings);
     return true;
   }
-  const char* help() override {
+  const char* help(int part) override {
+    if (part) return part == 1 ? net_help() : nullptr;
     return "light <0-100>        the backlight\n"
            "panel <invert|rgb>   if the colors are wrong\n"
            "touch [seconds]      what the panel reads at the edges; show each tap for that long\n"
@@ -311,6 +317,9 @@ void answer_console(void*) {
 
 }  // namespace
 
+// Drawing takes less than 3 KB of the usual 8, and the WiFi needs every byte: see stack_free in `info`.
+SET_LOOP_TASK_STACK_SIZE(6 * 1024);
+
 void setup() {
   // The two large blocks first, while memory is in one piece.
   auto* pixels = static_cast<uint8_t*>(heap_caps_calloc(1, size_t(W) * H, MALLOC_CAP_8BIT));
@@ -339,6 +348,7 @@ void setup() {
   static Runner the_runner(Canvas{pixels}, the_arena, esp_random());
   arena = &the_arena, runner = &the_runner;
 
+  net_begin();
   xTaskCreatePinnedToCore(watch_input, "input", 4096, nullptr, 3, nullptr, 0);
   xTaskCreatePinnedToCore(answer_console, "console", 6144, nullptr, 2, nullptr, 0);
 }
@@ -347,9 +357,19 @@ void loop() {
   Event e;
   while (xQueueReceive(events, &e, 0) == pdTRUE) handle(e);
 
+  // Lend the canvas to TLS while it runs. A new request starts anew, so that a screen from before
+  // the last one can't stay open through both.
+  static uint32_t lent_to = 0;
+  const uint32_t request = net_wants_room();
+  if (request != lent_to) runner->lend(false), lent_to = request;
+  if (request) runner->lend(true);
+  if (request && runner->impatient()) net_hurry();
+
   const bool races = runner->races_beam();
   const uint32_t us = timed(runner->canvas(), races, [&] { shown = &runner->frame(loop_ms(), clock_now()); });
   display_send(runner->canvas().px, *shown, runner->overlay());
+  // By now the display is done with the picture from before the text that covers this one.
+  if (request && runner->lent()) net_has_room(request, runner->canvas().px, size_t(W) * H);
   speed.count(us);
   if (!boot_ms) {
     display_wait_row(H - 1);

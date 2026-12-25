@@ -8,6 +8,7 @@
 #include "assets/citizens.h"
 #include "assets/fonts.h"
 #include "hal/clock.h"
+#include "net/net.h"
 #include "schedule/schedule_data.h"
 
 using namespace assets;
@@ -577,7 +578,14 @@ void TalksScreen::set_clock() {
   if (!edited_ && known) load_digits();  // it goes on until someone changes it
   close_button(known ? 100 : 160, HEADER + 3);
   if (known) back_button(100, HEADER + 3);
-  label(known ? BACK_W + 8 : 6, 4, JERSEY_20, known ? "Time in Hamburg" : "What time is it?", color::Light, CLOSE_X - BACK_W - 12);
+  const int title_x = known ? BACK_W + 8 : 6, title_w = CLOSE_X - 4 - title_x;
+  const char* title = known ? "Time in Hamburg" : "What time is it?";
+  if (wall_.trust != TimeTrust::Certain && net::looking()) {
+    label(title_x, 2, JERSEY_10, title, color::Light, title_w);
+    label(title_x, 16, JERSEY_10, "or wait for the 40C3 WiFi", color::Sage, title_w);
+  } else {
+    label(title_x, 4, JERSEY_20, title, color::Light, title_w);
+  }
 
   constexpr int DAY_Y = 34, DAY_H = 34, UP_Y = 72, STEP_H = 40, DIGIT_Y = 116, DOWN_Y = 160, SET_Y = 204;
   for (int day = FIRST_DAY; day <= LAST_DAY; day++) {
@@ -625,6 +633,7 @@ bool TalksScreen::frame(FrameCtx& ctx, Canvas& canvas, Palette&, const WallTime&
   wall_ = wall;
   now_ = wall.unix_s < 0 ? 0 : wall.unix_s > int64_t(UINT32_MAX) - 86400 ? UINT32_MAX - 86400 : uint32_t(wall.unix_s);
   // The time arrived over WiFi while someone was being asked for it.
+  if (wall.trust != TimeTrust::Certain) net::want_time();
   if (view_ == View::Clock && asked_ && wall.trust == TimeTrust::Certain) go(View::Halls);
   if (view_ == View::Halls && wall.trust == TimeTrust::None) go(View::Clock);
   if (view_ == View::Closed || t_ms_ - tapped_ms_ >= TIMEOUT_MS) {

@@ -25,6 +25,7 @@ Firmware that turns a CYD, a cheap ESP32 board with a 320x240 touch display, int
 - A **filled** tag means a talk is running in that hall, an **outlined** one that none is. White titles run now, green ones are still to come.
 - The **German flag** marks a talk in German. The schedule holds the talks in English, plus four German events: Opening Ceremony, Closing Ceremony, Hacker Jeopardy and Security Nightmares. So a hall without a talk here isn't necessarily free.
 - **Set the clock:** pick the day, set the time in Hamburg with **+** and **−**, then tap the green bar at the bottom.
+- **WiFi:** at 40C3 the CYD joins the open `40C3-legacy` network for a few seconds every half an hour, sets its clock and fetches changes of the schedule. Big yellow texts play while it does. It works without WiFi too.
 - **BOOT button:** a short press plays the next effect (from the talks too), a long one turns the picture upside down.
 
 ## Put it on a CYD
@@ -71,7 +72,7 @@ To calibrate touch, with the picture not flipped: type `touch 20`, then tap clos
 
 **The time is wrong** (orange bar, `?` or `~`): after losing power, the clock goes on from the last time it saved, so it is behind. Tap the top bar and set it. If it happens to be right, just tap the green bar.
 
-<!-- WiFi: cyd-firmware#10 fills this in -->
+**The time or the talks don't update over WiFi:** it needs the open `40C3-legacy` network, and tries again after a minute, then less and less often, up to every half an hour. Opening the talks while the time is uncertain makes it try sooner. With a computer connected, `tools/cyd.py wifi` says why the last try failed, `tools/cyd.py wifi try` tries now, and `tools/cyd.py schedule` says which talks are in use. To test it somewhere else, add a network with `tools/cyd.py wifi set <name> <password>`, and remove it with `tools/cyd.py wifi clear`: the board keeps the password in plain text.
 
 **No talks show:** check the date and time first. The talks are those of December 27th to 30th and are built into the firmware, so no card is needed. If the clock is right and they are still missing, flash the latest release.
 
