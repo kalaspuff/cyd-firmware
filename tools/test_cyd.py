@@ -96,6 +96,13 @@ class Commands(unittest.TestCase):
             self.assertIn("tap <x 0-319>", done.stderr)
             self.assertIn("flips 0", run(port, "info").stdout)
 
+    def test_touch_shows_taps_as_they_come(self):
+        with fake_device() as port:
+            done = run(port, "run", "touch 1", "info")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("touching for 1 s\ntap 0\ntap 1\ntap 2\ntap 3\ntap 4\n$ info", done.stdout)
+            self.assertEqual(run(port, "touch", "0").returncode, 1)
+
     def test_reboot_waits_for_the_firmware(self):
         with fake_device() as port:
             done = run(port, "run", "tap 1 1", "reboot", "info")
@@ -123,6 +130,12 @@ class BadLine(unittest.TestCase):
             self.assertEqual(len(picture), 512 + 320 * 240)
             self.assertGreater(device.retries, 0)
             device.port.close()
+
+    def test_touch_ends(self):
+        with fake_device(FAULTS * 5) as port:
+            done = run(port, "touch", "2")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("tap ", done.stdout)
 
     def test_bench_shows_every_effect(self):
         with fake_device(FAULTS) as port:

@@ -20,12 +20,15 @@ first that fails. Commands:
   text [TEXT]         show a text over the effect (the console's `flash`, which is another thing here)
   bench [MS|last]     time each effect for MS milliseconds (2000), or show the last result again
   time [UNIX]         set the clock to this computer's, or to the time given
+  touch SECONDS       show each tap as it comes: where, how firm, how many samples of 5 ms, and
+                      touches that didn't count. `touch` alone shows what the panel reads at the
+                      edges, and four numbers (left right top bottom) set that.
   wait SECONDS        let it run
   log [SECONDS]       show what it prints, until Ctrl-C or for that long
   flash [IMAGE]       write a merged image (default: the one that `pio run` built), and set the clock.
                       `flash latest` downloads the newest release. Settings are kept.
   backup FILE.bin     read the whole flash. Run it again to go on where it stopped.
-  anything else       goes to the device's console as it is: flip, reboot, light 50, touch, help...
+  anything else       goes to the device's console as it is: flip, reboot, light 50, help...
 
 CYD_BAUD is the speed for flash and backup (230400).
 """
@@ -296,6 +299,35 @@ class Cyd:
         while time.monotonic() < end:
             for line in self.read_lines():
                 self.answer(line)
+
+    def do_touch(self, *args: str) -> None:
+        if len(args) != 1:
+            for line in self.request(" ".join(("touch", *args))):
+                print(line)
+            return
+        # Lines come whenever someone taps, so they are shown at once rather than when all are there.
+        command = f"touch {args[0]}"
+        self.send(command)
+        shown, began = 0, time.monotonic()
+        asked = began
+        while (now := time.monotonic()) - began < float(args[0]) + 5:
+            if not shown and now - asked > 1:
+                self.write_frame(command)
+                asked = now
+            for line in self.read_lines():
+                text = self.answer(line)
+                if text is None:
+                    continue
+                if text.startswith("err "):
+                    raise Failure(f"{command}: {text[4:]}")
+                if re.fullmatch(r"ok \d+", text):
+                    if int(text[3:]) > shown:
+                        print(f"({int(text[3:]) - shown} more lines got lost on the way)")
+                    return
+                shown += 1
+                print(text)
+        if not shown:
+            raise Failure(f"no answer to '{command}'")
 
     def do_log(self, seconds: str = "inf") -> None:
         end = time.monotonic() + float(seconds)

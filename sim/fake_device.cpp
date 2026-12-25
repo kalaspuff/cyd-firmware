@@ -119,6 +119,17 @@ struct Fake final : ConsoleDevice {
     return true;
   }
   void end_bench() override { runner.restart(); }
+  bool command(Console& out, const char* name, const char* args, const char*& error) override {
+    if (strcmp(name, "touch")) return false;
+    const int seconds = atoi(args);
+    if (seconds < 1) return error = "touch <seconds>", true;
+    out.line("touching for %d s", seconds);
+    for (int i = 0; i < seconds * 5; i++) {
+      usleep(200000);
+      out.line("tap %d", i);
+    }
+    return true;
+  }
 };
 
 }  // namespace
