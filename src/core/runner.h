@@ -26,11 +26,12 @@ struct Runner {
   void restart();                     // after someone else drew
   void hold(bool on) { hold_ = on; }  // stay on one effect, without texts
 
-  // Lends that many bytes from the end of the arena to someone else, or takes them back for 0. They
-  // are free once lent() is true, which takes until a screen closes and an effect plays that does without
-  // them. Until they are back only such effects play. A screen can open all the same.
-  void lend(size_t bytes);
-  bool lent() const { return lend_ && arena_.size == whole_ - lend_; }
+  // Lends the canvas to someone who needs memory for some seconds, or takes it back. It's free once
+  // lent() is true, after a screen has closed and texts cover everything; what draws them doesn't need it. One
+  // text follows another until it's back, and then the next effect begins.
+  void lend(bool on) { lend_ = on; }
+  bool lent() const { return lend_ && covered_ && stage_ == Stage::Full; }
+  bool impatient() const { return lent() && open_screen_; }  // a tap waits for the canvas
 
   const char* playing() const;  // the effect's name, or "screen"
   // Whether the next frame may be drawn while the previous one is still being sent, by asking
@@ -46,22 +47,18 @@ struct Runner {
   enum class Style : uint8_t { Slam, Inverted, Lines, Scroll };
 
   void start(int index, uint32_t now_ms);
-  bool fits(int index) const;
-  int following(int index) const;
-  void make_room();
-  bool switches() const { return stage_ == Stage::Full && stage_ms_ >= full_ms_ && target_ >= 0; }
+  bool switches() const { return stage_ == Stage::Full && stage_ms_ >= full_ms_ && target_ >= 0 && !lent(); }
   void step(uint32_t dt, uint32_t now_ms);
   void begin();
   void begin_mask(int kind);
   void begin_text();
+  void begin_cover();
   void pose();
   void pose_text(uint32_t t);
   void end();
 
   Canvas canvas_;
   Arena& arena_;
-  const size_t whole_ = arena_.size;
-  size_t lend_ = 0;
   Rng rng_;
   Effect* const* effects_;
   int count_;
@@ -70,6 +67,8 @@ struct Runner {
   Phase phase_ = Phase::Boot;
   bool hold_ = false;
   bool open_screen_ = false;
+  bool lend_ = false;     // somebody asks for the canvas
+  bool covered_ = false;  // the text that covers it is there for that, so the canvas may hold anything
   bool still_ = false;  // the screen has closed: its last picture waits to be covered
   int index_ = 0;       // the effect that plays
   int target_ = -1;     // the effect that comes next, or -1

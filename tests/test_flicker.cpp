@@ -158,6 +158,22 @@ void impatience() {
   }
 }
 
+// Text after text, while the canvas is lent for a download, and into it and out again.
+void lending() {
+  Solid black(color::Black), white(color::White);
+  for (uint32_t seed = 1; seed <= 6; seed++) {
+    Effect* const effects[] = {seed & 1 ? &white : &black, seed & 2 ? &white : &black};
+    Runner runner(Canvas{pixels.data()}, arena, seed, effects, 2, nullptr);
+    Watch watch(true);
+    for (uint32_t t = 0; t < 40000; t += 20) {
+      runner.lend(t / 5000 % 3 == 1 || (t > 25000 && t / 1700 % 2));
+      const Palette& pal = runner.frame(t, {});
+      watch.look(runner, runner.canvas(), pal, t, "lending");
+      if (check_failures) return;
+    }
+  }
+}
+
 // The real effects, all of them. Their own patterns flicker in small cells as they move, so this
 // is about the whole screen.
 void whole_loop(uint32_t seed) {
@@ -204,6 +220,7 @@ int main() {
   start(meter);
   start(worst_effects);
   start(impatience);
+  start(lending);
   start([] { whole_loop(1); });
   start([] { whole_loop(2); });
   int status;

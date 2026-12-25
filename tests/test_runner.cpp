@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -5,10 +6,6 @@
 #include "check.h"
 #include "core/runner.h"
 #include "schedule/schedule.h"
-
-#if defined(__SANITIZE_ADDRESS__)
-#include <sanitizer/asan_interface.h>
-#endif
 
 namespace {
 
@@ -51,71 +48,72 @@ struct Panel final : Screen {
   void tap(int, int) override { taps++, open_ = false; }
 };
 
-// Lends most of the arena, as TLS needs it, with the real effects.
+// Lends the canvas while texts cover it, and whoever has it writes all over it.
 void lending() {
-  constexpr size_t LENT = 33 * 1024;  // NET_ROOM in src/hal/net.h
   std::vector<uint8_t> pixels(size_t(W) * H);
   std::vector<uint64_t> memory(ARENA_BYTES / 8);
   const WallTime wall{schedule::kEventBegin + 50000, TimeTrust::Certain};
-  for (int first = 0; first < EFFECT_COUNT; first++) {
+  Rng rng(4);
+  for (uint32_t seed = 1; seed <= 12; seed++) {
     Arena arena(memory.data(), ARENA_BYTES);
-    Runner r(Canvas{pixels.data()}, arena, uint32_t(first + 1));
-    uint32_t now = 5;
+    Runner r(Canvas{pixels.data()}, arena, seed);
+    uint32_t now = seed * 1000;
+    int texts = 0;
+    BigText last{};
     const auto run = [&](uint32_t ms) {
       for (const uint32_t end = now + ms; now < end; now += 40) {
+        const bool was = r.lent();
         r.frame(now, wall);
-        CHECK(!arena.overflowed);
-        // Whoever has it writes all over it.
-        if (r.lent()) {
-          CHECK(arena.size == ARENA_BYTES - LENT && arena.used <= arena.size);
-#if defined(__SANITIZE_ADDRESS__)
-          ASAN_UNPOISON_MEMORY_REGION(arena.base + arena.size, LENT);
-#endif
-          memset(arena.base + arena.size, int(now), LENT);
+        if (!r.lent()) continue;
+        if (was) CHECK(std::count(pixels.begin(), pixels.end(), 77) == W * H);  // it's not ours now
+        for (uint8_t& p : pixels) p = 77;
+        uint16_t colors[Overlay::COLORS], row[W];
+        for (int i = 0; i < Overlay::COLORS; i++) colors[i] = Overlay::rgb565(i);
+        for (int y = 0; y < H; y++) {
+          std::fill(row, row + W, uint16_t(0x1234));
+          r.overlay().paint(y, row, colors);
+          CHECK(std::count(row, row + W, uint16_t(0x1234)) == 0);  // nobody sees that
         }
+        texts += memcmp(&last, &r.overlay().text, sizeof last) != 0;
+        last = r.overlay().text;
       }
     };
-    r.play(EFFECTS[first]->name());
-    run(1500);
-    CHECK(!r.lent());
-    r.lend(LENT);
-    CHECK(!r.lent());
-    uint32_t waited = 0;
-    while (!r.lent() && waited < 5000) run(40), waited += 40;
-    CHECK(waited < 5000);
-
-    // Whatever anybody asks for, and through every change of the effects.
-    if (first % 3 == 0) {
-      run(200000);
+    const auto wait = [&](bool lent, uint32_t most) {
+      uint32_t waited = 0;
+      while (r.lent() != lent && waited < most) run(40), waited += 40;
+      return r.lent() == lent;
+    };
+    // From any point of an effect, a mask or a text.
+    run(500 + rng.below(3000));
+    if (seed % 3 == 1) r.next(Overlay::Cube), run(100 + rng.below(1500));
+    if (seed % 3 == 2) r.flash(), run(100 + rng.below(1500));
+    r.lend(true);
+    CHECK(wait(true, 4000));
+    run(9000);
+    CHECK(texts >= 6);  // it isn't a still picture
+    // Whatever anybody asks for in between.
+    r.play("fire"), r.next(), r.flash("HELLO"), r.restart(), run(3000);
+    CHECK(r.lent() && !r.impatient());
+    if (seed & 1) {
+      // Back to an effect, which finds nothing of what was written there.
+      r.lend(false), run(3500);
+      CHECK(!r.lent() && !strcmp(r.playing(), "fire"));
     } else {
-      for (int i = 0; i < EFFECT_COUNT; i++) r.play(EFFECTS[i]->name()), run(2500), r.next(), run(2500);
-      r.restart(), r.play("greetings"), run(2500);
+      // A tap waits for the canvas, and gets it as soon as it's back.
+      r.tap(1, 1), run(80);
+      CHECK(r.impatient() && r.lent() && strcmp(r.playing(), "screen"));
+      r.lend(false), run(40);
+      CHECK(!r.impatient() && !strcmp(r.playing(), "screen"));
+      // While the screen is open nobody else gets it, and after that they do.
+      r.lend(true), run(5000);
+      CHECK(!r.lent() && !strcmp(r.playing(), "screen"));
+      r.tap(W - 5, 5);
+      CHECK(wait(true, 3000));
+      r.lend(false), run(3000);
     }
-    // The talks open and close all the same.
-    r.tap(1, 1), run(3000);
-    CHECK(!strcmp(r.playing(), "screen") && r.lent());
-    // Taken back while a screen is open, and asked for anew: only once that has closed.
-    r.lend(0), run(80);
-    CHECK(!r.lent() && arena.size == ARENA_BYTES);
-    r.lend(LENT), run(1000);
-    CHECK(!r.lent() && !strcmp(r.playing(), "screen"));
-    r.tap(W - 5, 5), run(4000);
-    CHECK(r.lent());
-    // And everything plays again afterwards.
-    r.lend(0);
-    r.play("greetings"), run(3000);
-    CHECK(!strcmp(r.playing(), "greetings"));
+    CHECK(strcmp(r.playing(), "screen"));
+    CHECK(std::count(pixels.begin(), pixels.end(), 77) < W * H / 4);
   }
-
-  // Without an effect that can do without it, it never comes, and nothing changes.
-  Solid a("a", 255, false), b("b", 128, true);
-  Effect* const effects[] = {&a, &b};
-  Arena arena(memory.data(), ARENA_BYTES);
-  Runner r(Canvas{pixels.data()}, arena, 1, effects, 2, nullptr);
-  r.lend(LENT);
-  for (uint32_t t = 0; t < 1900; t += 40) r.frame(t, wall);
-  CHECK(!r.lent());
-  CHECK(a.starts == 1);
 }
 
 }  // namespace

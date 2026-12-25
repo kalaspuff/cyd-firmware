@@ -12,6 +12,7 @@
 #include <mbedtls/error.h>
 #include <mbedtls/platform.h>
 #include <mbedtls/ssl.h>
+#include <multi_heap.h>
 
 #include <atomic>
 #include <new>
@@ -24,37 +25,40 @@
 
 namespace {
 
+std::atomic<uint32_t> wanted{0}, granted{0};  // requests for the canvas
+std::atomic<bool> hurry{false};               // someone wants the display: every wait ends while we have it
+bool hurried() { return hurry && wanted; }
+
 struct Deadline {
   uint32_t begin = millis(), ms;
   explicit Deadline(uint32_t timeout_ms) : ms(timeout_ms) {}
   uint32_t left() const {
+    if (hurried()) return 0;
     const uint32_t passed = millis() - begin;
     return passed < ms ? ms - passed : 0;
   }
 };
 
-// --- The arena's memory for TLS ------------------------------------------------------------------
+// --- The canvas's memory for TLS -----------------------------------------------------------------
 
-// The library takes a buffer for what comes and one for what goes, 16717 bytes each, whatever the
-// connection needs: they're the arena's as long as it's lent, and everything else is the heap's.
-constexpr size_t LARGE = NET_ROOM / 2;
-std::atomic<uint32_t> wanted{0}, granted{0};
-std::atomic<uint8_t*> room{nullptr};
-void* taken[2] = {};
+// While the canvas is lent, it's a heap for what the TLS library allocates in our task. Only the
+// library's 16.7 KB buffers would fit nowhere else, but this leaves the real heap to the WiFi.
+uint8_t* room = nullptr;
+size_t room_size = 0;
+multi_heap_handle_t lent = nullptr;
+int blocks = 0;  // of `lent` in use
+TaskHandle_t task = nullptr;
 
 void* tls_calloc(size_t n, size_t size) {
   size_t bytes;
   if (__builtin_mul_overflow(n, size, &bytes)) return nullptr;
-  const uint32_t request = wanted;
-  if (bytes > LARGE / 2 && bytes <= LARGE && request && granted == request) {
-    for (int i = 0; i < 2; i++)
-      if (!taken[i]) return taken[i] = memset(room + size_t(i) * LARGE, 0, bytes);
+  if (lent && xTaskGetCurrentTaskHandle() == task) {
+    if (void* p = multi_heap_malloc(lent, bytes)) return blocks++, memset(p, 0, bytes);
   }
   return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 void tls_free(void* p) {
-  for (void*& t : taken)
-    if (p && p == t) return void(t = nullptr);
+  if (room && p >= room && p < room + room_size) return blocks--, multi_heap_free(lent, p);
   heap_caps_free(p);
 }
 
@@ -103,27 +107,28 @@ bool resolve(const char* host, const Deadline& deadline, uint16_t port, sockaddr
 }
 
 // Waits until the socket can be read or written, and returns whether that came in time.
-bool ready(int socket, bool to_write, uint32_t ms) {
-  fd_set set;
-  FD_ZERO(&set);
-  FD_SET(socket, &set);
-  timeval wait;
-  wait.tv_sec = time_t(ms / 1000), wait.tv_usec = suseconds_t(ms % 1000 * 1000);
-  return select(socket + 1, to_write ? nullptr : &set, to_write ? &set : nullptr, nullptr, &wait) > 0;
+bool ready(int socket, bool to_write, const Deadline& deadline) {
+  for (uint32_t left; (left = deadline.left());) {
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(socket, &set);
+    timeval wait = {};
+    wait.tv_usec = suseconds_t(min<uint32_t>(left, 100) * 1000);
+    const int n = select(socket + 1, to_write ? nullptr : &set, to_write ? &set : nullptr, nullptr, &wait);
+    if (n) return n > 0;
+  }
+  return false;
 }
 
 // --- TLS ------------------------------------------------------------------------------------------
 
 struct Tls {
-  int socket = -1;
+  const int socket;
   mbedtls_ssl_context ssl;
   mbedtls_ssl_config config;
 
-  Tls() { mbedtls_ssl_init(&ssl), mbedtls_ssl_config_init(&config); }
-  ~Tls() {
-    mbedtls_ssl_free(&ssl), mbedtls_ssl_config_free(&config);
-    if (socket >= 0) close(socket);
-  }
+  explicit Tls(int s) : socket(s) { mbedtls_ssl_init(&ssl), mbedtls_ssl_config_init(&config); }
+  ~Tls() { mbedtls_ssl_free(&ssl), mbedtls_ssl_config_free(&config); }
 
   static int random(void*, unsigned char* out, size_t n) { return esp_fill_random(out, n), 0; }
   static int send(void* me, const unsigned char* data, size_t n) {
@@ -138,8 +143,7 @@ struct Tls {
   // Whether to try again after this result: waits for the socket if that's what is missing.
   bool again(int result, const Deadline& deadline) const {
     if (result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE) return false;
-    const uint32_t left = deadline.left();
-    return left && ready(socket, result == MBEDTLS_ERR_SSL_WANT_WRITE, left);
+    return ready(socket, result == MBEDTLS_ERR_SSL_WANT_WRITE, deadline);
   }
 };
 
@@ -153,6 +157,7 @@ struct Device final : net::Link {
 
   const esp_partition_t* partition = nullptr;
   const uint8_t* stored = nullptr;
+  int connection = -1;
   Tls* tls = nullptr;
   uint32_t requests = 0;
   bool monitored = false;
@@ -198,7 +203,7 @@ struct Device final : net::Link {
     // Connected, so that it takes packets from that server only.
     const char* why = "no answer";
     if (!::connect(s, reinterpret_cast<const sockaddr*>(&to), sizeof to) && ::send(s, request, net::NTP_BYTES, 0) == int(net::NTP_BYTES)) {
-      if (ready(s, false, deadline.left())) {
+      if (ready(s, false, deadline)) {
         const int got = recv(s, reply, size, MSG_DONTWAIT);
         if (got >= 0) size = size_t(got), why = nullptr;
       }
@@ -211,27 +216,39 @@ struct Device final : net::Link {
 
   bool make_room(uint32_t timeout_ms) override {
     const uint32_t request = ++requests ? requests : ++requests;
+    hurry = false;
     wanted = request;
     for (const Deadline deadline(timeout_ms); granted != request; delay(10))
       if (!deadline.left()) return false;
-    return true;
+    lent = multi_heap_register(room, room_size);
+    return lent;
   }
-  void give_back() override { wanted = 0; }
+  void give_back() override {
+    if (blocks) Serial.printf("net: TLS lost %d blocks\n", blocks);  // seen never yet; the canvas is drawn over them
+    lent = nullptr, room = nullptr, blocks = 0;
+    wanted = 0;
+  }
+  bool interrupted() override { return hurried(); }
 
-  const char* connect_to(const char* host, Validity& validity, const Deadline& deadline) {
+  const char* dial(const char* host, uint32_t timeout_ms) override {
+    const Deadline deadline(timeout_ms);
     sockaddr_in to;
     if (!resolve(host, deadline, 443, to)) return "no DNS answer for the server";
-    tls = new (std::nothrow) Tls;
-    if (!tls) return "no memory for TLS";
-    tls->socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (tls->socket < 0) return "no socket";
-    fcntl(tls->socket, F_SETFL, fcntl(tls->socket, F_GETFL, 0) | O_NONBLOCK);
-    if (::connect(tls->socket, reinterpret_cast<const sockaddr*>(&to), sizeof to) && errno != EINPROGRESS) return "the server can't be reached";
+    connection = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (connection < 0) return "no socket";
+    fcntl(connection, F_SETFL, fcntl(connection, F_GETFL, 0) | O_NONBLOCK);
+    if (::connect(connection, reinterpret_cast<const sockaddr*>(&to), sizeof to) && errno != EINPROGRESS) return "the server can't be reached";
     int error = 0;
     socklen_t size = sizeof error;
-    if (!ready(tls->socket, true, deadline.left())) return "the server doesn't answer";
-    if (getsockopt(tls->socket, SOL_SOCKET, SO_ERROR, &error, &size) || error) return "the server can't be reached";
+    if (!ready(connection, true, deadline)) return "the server doesn't answer";
+    if (getsockopt(connection, SOL_SOCKET, SO_ERROR, &error, &size) || error) return "the server can't be reached";
+    return nullptr;
+  }
 
+  const char* secure(const char* host, Validity& validity, uint32_t timeout_ms) override {
+    const Deadline deadline(timeout_ms);
+    tls = new (std::nothrow) Tls(connection);
+    if (!tls) return "no memory for TLS";
     int e = mbedtls_ssl_config_defaults(&tls->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     mbedtls_ssl_conf_authmode(&tls->config, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_min_tls_version(&tls->config, MBEDTLS_SSL_VERSION_TLS1_2);
@@ -270,9 +287,6 @@ struct Device final : net::Link {
     return text;
   }
 
-  const char* connect(const char* host, Validity& validity, uint32_t timeout_ms) override {
-    return connect_to(host, validity, Deadline(timeout_ms));
-  }
   bool send(const void* data, size_t n, uint32_t timeout_ms) override {
     const Deadline deadline(timeout_ms);
     for (auto* p = static_cast<const uint8_t*>(data); n;) {
@@ -292,6 +306,8 @@ struct Device final : net::Link {
   void disconnect() override {
     delete tls;
     tls = nullptr;
+    if (connection >= 0) close(connection);
+    connection = -1;
   }
 
   const uint8_t* slot(int i) override { return stored ? stored + size_t(i) * SLOT_BYTES : nullptr; }
@@ -309,7 +325,6 @@ struct Device final : net::Link {
 } device;
 
 net::Updater* updater = nullptr;
-TaskHandle_t task = nullptr;
 
 void run(void*) {
   for (;; delay(200)) updater->step();
@@ -327,11 +342,12 @@ void net_begin() {
 }
 
 uint32_t net_wants_room() { return wanted; }
-void net_has_room(uint32_t request, uint8_t* memory) {
+void net_has_room(uint32_t request, uint8_t* memory, size_t size) {
   if (request != wanted || request == granted) return;
-  room = memory;
+  room = memory, room_size = size;
   granted = request;
 }
+void net_hurry() { hurry = true; }
 
 unsigned net_stack_free() { return task ? unsigned(uxTaskGetStackHighWaterMark(task)) : 0; }
 bool net_tell(Console& out, const char* name, const char* args) { return updater->tell(out, name, args); }

@@ -91,7 +91,7 @@ esp_err_t start() {
 const char* radio_on() {
   // esp_netif_create_default_wifi_sta() aborts without memory, so don't let it come to that.
   const size_t left = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-  if (left < 40000) {
+  if (left < 30000) {
     snprintf(text, sizeof text, "only %u bytes of memory are free", unsigned(left));
     return text;
   }
@@ -111,6 +111,7 @@ const char* radio_join(const net::Network& network, uint32_t timeout_ms) {
   config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
   config.sta.threshold.authmode = *network.password ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
   config.sta.pmf_cfg.capable = true;
+  config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
   if (const esp_err_t e = esp_wifi_set_config(WIFI_IF_STA, &config)) return esp_err_to_name(e);
 
   // Air this busy loses packets, so once isn't enough.

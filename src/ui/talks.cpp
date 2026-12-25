@@ -581,7 +581,6 @@ void TalksScreen::set_clock() {
   const int title_x = known ? BACK_W + 8 : 6, title_w = CLOSE_X - 4 - title_x;
   const char* title = known ? "Time in Hamburg" : "What time is it?";
   if (wall_.trust != TimeTrust::Certain && net::looking()) {
-    net::want_time();
     label(title_x, 2, JERSEY_10, title, color::Light, title_w);
     label(title_x, 16, JERSEY_10, "or wait for the 40C3 WiFi", color::Sage, title_w);
   } else {
@@ -634,6 +633,7 @@ bool TalksScreen::frame(FrameCtx& ctx, Canvas& canvas, Palette&, const WallTime&
   wall_ = wall;
   now_ = wall.unix_s < 0 ? 0 : wall.unix_s > int64_t(UINT32_MAX) - 86400 ? UINT32_MAX - 86400 : uint32_t(wall.unix_s);
   // The time arrived over WiFi while someone was being asked for it.
+  if (wall.trust != TimeTrust::Certain) net::want_time();
   if (view_ == View::Clock && asked_ && wall.trust == TimeTrust::Certain) go(View::Halls);
   if (view_ == View::Halls && wall.trust == TimeTrust::None) go(View::Clock);
   if (view_ == View::Closed || t_ms_ - tapped_ms_ >= TIMEOUT_MS) {

@@ -19,7 +19,7 @@ namespace {
 // Each waits for one answer; together they keep an attempt under two and a half minutes, however
 // strange the network is.
 constexpr uint32_t JOIN_MS = 12000, ADDRESS_MS = 12000, ASK_MS = 3000, TIME_MS = 15000;
-constexpr uint32_t ROOM_MS = 40000, CONNECT_MS = 20000, DOWNLOAD_MS = 25000;
+constexpr uint32_t DIAL_MS = 8000, ROOM_MS = 40000, STALE_MS = 3000, TLS_MS = 12000, DOWNLOAD_MS = 12000;
 
 // Two of them have to agree. Nobody runs more than one.
 constexpr const char* TIME_SERVERS[] = {"ptbtime1.ptb.de", "time.cloudflare.com", "de.pool.ntp.org", "time.google.com"};
@@ -149,7 +149,6 @@ void Updater::step() {
     const std::lock_guard<std::mutex> lock(mutex_);
     shown_.now[0] = shown_.result[0] = 0;
     shown_.stage = Stage::Starting;
-    shown_.began_at = now;
     shown_.memory_before = link_.free_memory(), shown_.memory_joined = 0;
   }
   attempt();
@@ -157,22 +156,25 @@ void Updater::step() {
 
   ended_ = link_.ms();
   tried_ = true;
+  // That wasn't the network's fault, so it says nothing about when to try again.
+  const bool soon_again = interrupted_;
+  interrupted_ = false;
   const std::lock_guard<std::mutex> lock(mutex_);
   shown_.stage = Stage::Waiting;
-  shown_.tried = true, shown_.ended_at = ended_;
+  shown_.tried = true, shown_.ended_at = ended_, shown_.took = ended_ - now;
   shown_.memory_least = link_.least_memory();
   shown_.failed = shown_.now[0];
   if (shown_.failed) {
     memcpy(shown_.error, shown_.now, TEXT);
     shown_.error_at = ended_;
-    failures_++;
+    if (!soon_again) failures_++;
   } else {
     shown_.succeeded = true, shown_.success_at = ended_;
     failures_ = 0;
   }
   // 1, 2, 4, 8, 16, 30 minutes after a failure. Up to an eighth more, so that many CYDs that found
   // the network gone don't come back at the same moment.
-  uint32_t pause = !failures_ || failures_ > 5 ? EVERY_MS : SOONEST_MS << (failures_ - 1);
+  uint32_t pause = soon_again ? SOONEST_MS : !failures_ || failures_ > 5 ? EVERY_MS : SOONEST_MS << (failures_ - 1);
   pause += link_.random() % (pause / 8);
   shown_.next_at = due_ = ended_ + pause;
 }
@@ -299,22 +301,40 @@ bool Updater::fetch() {
   }
   const int slot = active == 0 ? 1 : 0;
   size_t size = 0;
-  show(Stage::Room);
-  // The effects make room while this runs, and a screen that may still show the old slot has closed.
-  const bool fetched = link_.make_room(ROOM_MS) ? download(slot, size) : fail("schedule: no memory for TLS, as the display was busy");
-  link_.give_back();
-  return fetched && size && use(slot, size);
+  struct Connection {
+    Link& link;
+    ~Connection() { link.disconnect(), link.give_back(); }
+  };
+  {
+    // First see whether the server is there at all, as the effects stop for what follows.
+    const Connection connection{link_};
+    if (!dial()) return false;
+    show(Stage::Room);
+    const uint32_t begin = link_.ms();
+    if (!link_.make_room(ROOM_MS)) return fail("schedule: the display was busy, so there was no memory for TLS");
+    if (link_.ms() - begin > STALE_MS) {  // the server won't have waited for so long
+      link_.disconnect();
+      if (!dial()) return false;
+    }
+    const bool fetched = download(slot, size);
+    interrupted_ = !fetched && link_.interrupted();
+    if (interrupted_) fail("someone tapped");
+    if (!fetched || !size) return fetched;
+  }
+  return use(slot, size);
+}
+
+bool Updater::dial() {
+  show(Stage::Connecting);
+  const char* why = link_.dial(HOST, DIAL_MS);
+  return !why || fail("schedule: %s", why);
 }
 
 // Returns true with size 0 when there is nothing new.
 bool Updater::download(int slot, size_t& size) {
   show(Stage::Connecting);
   Link::Validity valid{};
-  struct Connection {
-    Link& link;
-    ~Connection() { link.disconnect(); }
-  } connection{link_};
-  if (const char* why = link_.connect(HOST, valid, CONNECT_MS)) return fail("schedule: %s", why);
+  if (const char* why = link_.secure(HOST, valid, TLS_MS)) return fail("schedule: %s", why);
   const int64_t now = clock_now().unix_s;
   if (now < valid.from) return fail("schedule: the certificate isn't valid yet");
   if (now > valid.to) return fail("schedule: the certificate has expired");
@@ -426,7 +446,7 @@ bool Updater::tell(Console& out, const char* name, const char* args) {
   else if (int32_t(s.next_at - now) > 0) out.line("state off, on again in %s", ago(s.next_at - now).s);
   else out.line("state off, about to start");
   out.line("networks %s%s%s%s", EVENT_NETWORK.ssid, *s.extra.ssid ? ", then " : "", s.extra.ssid, *s.extra.password ? " with a password" : "");
-  if (s.tried) out.line("last_try %s ago, %s, took %s", ago(now - s.ended_at).s, s.failed ? "failed" : "worked", ago(s.ended_at - s.began_at).s);
+  if (s.tried) out.line("last_try %s ago, %s, took %s", ago(now - s.ended_at).s, s.failed ? "failed" : "worked", ago(s.took).s);
   else out.line("last_try none");
   if (*s.error) out.line("last_error %s ago", ago(now - s.error_at).s), out.line("error %s", s.error);
   else out.line("last_error none");

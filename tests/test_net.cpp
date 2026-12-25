@@ -62,7 +62,9 @@ struct Fake final : Link {
   std::vector<int64_t> server_off = {0, 0, 0, 0};  // how wrong each server is, in ms
   std::vector<const char*> server_error = {nullptr, nullptr, nullptr, nullptr};
   std::function<void(uint8_t*, size_t&)> forge;
-  bool roomy = true;
+  bool roomy = true, tapped = false;
+  uint32_t room_ms = 1500;
+  const char* phone = nullptr;  // why dial() fails
   const char* tls = nullptr;
   Validity valid{NOW_S - 86400 * 30, NOW_S + 86400 * 30};
   std::string answer;
@@ -75,7 +77,8 @@ struct Fake final : Link {
   std::vector<Bytes> flash = std::vector<Bytes>(2, Bytes(schedule::kMaxFileSize, 0xFF));
   bool on = false, room = false, connected = false;
   size_t at = 0;
-  int asked = 0, attempts = 0, connects = 0, stores = 0, joins = 0;
+  int asked = 0, attempts = 0, connects = 0, stores = 0, joins = 0, dials = 0;
+  uint32_t dialed = 0;
   std::string sent, saved;
 
   void pass(uint32_t t) { sim_clock(now += t); }
@@ -112,16 +115,24 @@ struct Fake final : Link {
     pass(20);
     return nullptr;
   }
-  bool make_room(uint32_t timeout) override { return pass(roomy ? 1500 : timeout), room = roomy; }
+  const char* dial(const char* host, uint32_t timeout) override {
+    CHECK(on && !connected && !strcmp(host, HOST));
+    dials++, at = 0, sent.clear();
+    if (phone) return pass(timeout), phone;
+    pass(100);
+    connected = true, dialed = now;
+    return nullptr;
+  }
+  bool make_room(uint32_t timeout) override { return pass(roomy ? room_ms : timeout), room = roomy; }
   void give_back() override {
     CHECK(!connected);
     room = false;
   }
-  const char* connect(const char* host, Validity& v, uint32_t timeout) override {
-    CHECK(on && room && !strcmp(host, HOST) && clock_now().trust == TimeTrust::Certain);
-    connects++, at = 0, sent.clear(), v = valid;
+  bool interrupted() override { return tapped; }
+  const char* secure(const char* host, Validity& v, uint32_t timeout) override {
+    CHECK(on && room && connected && now - dialed <= 3000 && !strcmp(host, HOST) && clock_now().trust == TimeTrust::Certain);
+    connects++, v = valid;
     pass(tls ? timeout : 900);
-    connected = true;
     return tls;
   }
   bool send(const void* data, size_t n, uint32_t) override { return sent.assign(static_cast<const char*>(data), n), true; }
@@ -510,7 +521,7 @@ void downloads() {
   refused(http(b), "unknown version");
 
   // TLS and the certificate's dates.
-  for (const char* why : {"the certificate isn't trusted: a captive portal?", "no DNS answer for the server", "TLS failed (-0x7780)"}) {
+  for (const char* why : {"the certificate isn't trusted: a captive portal?", "TLS failed (-0x7780)"}) {
     c.link.tls = why;
     refused(http(fine), why);
     CHECK(c.link.sent.empty());
@@ -524,9 +535,29 @@ void downloads() {
   CHECK(c.link.sent.empty());
   c.link.valid = valid;
 
+  // The effects go on when there's nobody to talk to.
+  const int before = c.link.connects;
+  c.link.phone = "no DNS answer for the server";
+  refused(http(fine), "no DNS answer for the server");
+  c.link.phone = nullptr;
   c.link.roomy = false;
-  refused(http(fine), "no memory for TLS");
+  refused(http(fine), "the display was busy");
+  CHECK(c.link.connects == before);
   c.link.roomy = true;
+  // Someone reads the talks for a while: the connection is made anew after that.
+  c.link.room_ms = 30000, c.link.dials = 0;
+  refused(http(b), "unknown version");
+  CHECK(c.link.dials == 2);
+  c.link.room_ms = 1500;
+  // Someone taps during the download: it gives up, and tries again a minute later, however often.
+  c.link.tapped = true;
+  for (int i = 0; i < 4; i++) {
+    c.link.answer = whole.substr(0, 3000);
+    c.failed("schedule: only ");
+    CHECK(c.shows("wifi", "; someone tapped"));
+  }
+  CHECK(c.next() <= MINUTE + MINUTE / 8 + 400);
+  c.link.tapped = false;
   c.link.flash_works = false;
   refused(http(fine), "the flash can't be written");
   c.link.flash_works = true;

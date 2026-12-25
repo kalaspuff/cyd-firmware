@@ -2,8 +2,8 @@
 // NTP servers, and downloads schedule.bin. This is the portable part, which decides and distrusts;
 // a Link does what needs the hardware. On the device, src/hal/net.cpp runs it in a task of its own.
 //
-// An attempt goes: radio on, join, address, time, room in memory, TLS, download into the flash slot
-// that isn't in use, radio off, check the whole file, use it. Every wait has an end. A failure says
+// An attempt goes: radio on, join, address, time, connect, room in memory, TLS, download into the flash
+// slot that isn't in use, check the whole file, use it, radio off. Every wait has an end. A failure says
 // why in the console's `wifi`.
 #pragma once
 #include <atomic>
@@ -41,19 +41,24 @@ struct Link {
   // Sends NTP_BYTES to the server's NTP port, and waits for an answer of up to `size` bytes.
   virtual const char* ask(const char* server, const uint8_t* request, uint8_t* reply, size_t& size, uint32_t timeout_ms) = 0;
 
+  // Finds the server and connects to it, without TLS yet.
+  virtual const char* dial(const char* host, uint32_t timeout_ms) = 0;
+
   // TLS needs more memory than is free: make_room() has the display give some, and give_back()
-  // returns it. While room is made, no screen that opened before is still open.
+  // returns it, after disconnect(). Once room is made, no screen that opened before is still open. If
+  // someone wants the display meanwhile, interrupted() is true and every wait ends early.
   virtual bool make_room(uint32_t timeout_ms) = 0;
   virtual void give_back() = 0;
+  virtual bool interrupted() = 0;
 
   struct Validity {
     int64_t from, to;  // when every certificate that the server sent is valid
   };
-  // Connects and checks the server's certificate and name, but not the dates: the caller must.
-  virtual const char* connect(const char* host, Validity& validity, uint32_t timeout_ms) = 0;
+  // Checks the server's certificate and name, but not the dates: the caller must.
+  virtual const char* secure(const char* host, Validity& validity, uint32_t timeout_ms) = 0;
   virtual bool send(const void* data, size_t n, uint32_t timeout_ms) = 0;
   virtual int receive(void* data, size_t n, uint32_t timeout_ms) = 0;  // bytes, 0 at the end, -1 for an error
-  virtual void disconnect() = 0;
+  virtual void disconnect() = 0;  // whether or not it's connected
 
   // Two places in flash for a downloaded schedule. The memory shows what is stored.
   virtual const uint8_t* slot(int i) = 0;  // kMaxFileSize bytes, or nullptr without flash
@@ -97,6 +102,7 @@ class Updater {
   void settle_time(int64_t unix_ms);
   void accept_time(int64_t unix_ms);
   bool fetch();
+  bool dial();
   bool download(int slot, size_t& size);
   void check_date(int64_t date);
   bool use(int slot, size_t size);
@@ -110,7 +116,7 @@ class Updater {
   // Only for step().
   uint32_t due_ = 0, ended_ = 0;
   int failures_ = 0;
-  bool tried_ = false;
+  bool tried_ = false, interrupted_ = false;
   bool known_ = false;  // that it was known_ms_ at known_at_, by NTP or HTTPS
   int64_t known_ms_ = 0, jump_ms_ = 0;
   uint32_t known_at_ = 0;
@@ -124,7 +130,7 @@ class Updater {
     Stage stage = Stage::Waiting;
     char joining[33] = "";
     char error[TEXT] = "", now[TEXT] = "", result[40] = "";
-    uint32_t error_at = 0, began_at = 0, ended_at = 0, success_at = 0, time_at = 0, next_at = 0;
+    uint32_t error_at = 0, ended_at = 0, took = 0, success_at = 0, time_at = 0, next_at = 0;
     uint32_t memory_before = 0, memory_joined = 0, memory_least = 0;
     bool tried = false, failed = false, succeeded = false, timed = false;
     int active = BUILT_IN;

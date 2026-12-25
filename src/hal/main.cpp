@@ -74,7 +74,7 @@ uint32_t timed(Canvas& canvas, bool races, Draw draw) {
 
 void bench(int index, uint32_t ms) {
   bench_result = {};
-  if (runner->lent()) return;  // the arena isn't all there
+  if (runner->lent()) return;  // the canvas isn't ours
   Effect& effect = *EFFECTS[index];
   Canvas& canvas = runner->canvas();
   static Palette pal;
@@ -296,6 +296,9 @@ void answer_console(void*) {
 
 }  // namespace
 
+// Drawing takes less than 3 KB of the usual 8, and the WiFi needs every byte: see stack_free in `info`.
+SET_LOOP_TASK_STACK_SIZE(6 * 1024);
+
 void setup() {
   // The two large blocks first, while memory is in one piece.
   auto* pixels = static_cast<uint8_t*>(heap_caps_calloc(1, size_t(W) * H, MALLOC_CAP_8BIT));
@@ -332,17 +335,19 @@ void loop() {
   Event e;
   while (xQueueReceive(events, &e, 0) == pdTRUE) handle(e);
 
-  // Lend a part of the arena to TLS while it runs. A new request starts anew, so that a screen from
-  // before the last one can't stay open through both.
+  // Lend the canvas to TLS while it runs. A new request starts anew, so that a screen from before
+  // the last one can't stay open through both.
   static uint32_t lent_to = 0;
   const uint32_t request = net_wants_room();
-  if (request != lent_to) runner->lend(0), lent_to = request;
-  if (request) runner->lend(NET_ROOM);
+  if (request != lent_to) runner->lend(false), lent_to = request;
+  if (request) runner->lend(true);
+  if (request && runner->impatient()) net_hurry();
 
   const bool races = runner->races_beam();
   const uint32_t us = timed(runner->canvas(), races, [&] { shown = &runner->frame(loop_ms(), clock_now()); });
   display_send(runner->canvas().px, *shown, runner->overlay());
-  if (request && runner->lent()) net_has_room(request, arena->base + arena->size);
+  // By now the display is done with the picture from before the text that covers this one.
+  if (request && runner->lent()) net_has_room(request, runner->canvas().px, size_t(W) * H);
   speed.count(us);
   if (!boot_ms) {
     display_wait_row(H - 1);
