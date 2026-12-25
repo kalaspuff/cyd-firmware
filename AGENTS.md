@@ -11,6 +11,8 @@ build/sim --help         # all options; times are in milliseconds
 build/sim --effect rings --to 8000 --sheet build/out/rings.png     # 16 frames on one sheet
 build/sim --effect rings --to 3000 --shot build/out/r.png --scale 3
 build/sim --from 19000 --to 22000 --gif build/out/transition.gif   # the whole loop; --mp4 too
+build/sim --effect rings --flash "1000:HACK THE PLANET" --to 3500 --gif build/out/flash.gif
+build/sim --effect rings --next 1000:iris --to 2500 --gif build/out/iris.gif
 build/sim --tap 1000:160,120 --to 3000 --shot build/out/tap.png --now 2026-12-27T14:20:00+01:00
 ```
 
@@ -20,12 +22,12 @@ The firmware needs PlatformIO (`uv tool install platformio`):
 pio run                  # .pio/build/cyd/firmware.factory.bin, which flashes at offset 0
 make fake && tools/test_cyd.py   # test tools/cyd.py against the console on a pseudo-terminal
 export CYD_PORT=...      # a serial port, or a pyserial URL such as rfc2217://host:2217
-tools/cyd.py --help      # flash, backup, shot, tap, fx, bench, time, info, log; `run` does several at once
+tools/cyd.py --help      # flash, backup, shot, tap, fx, next, text, bench, time, info, log; `run` does several at once
 ```
 
 ## Layout
 
-- `src/core/`: portable C++17, no Arduino or ESP-IDF: canvas, palette, arena, random numbers, sines, `Effect`, `Screen` and the runner.
+- `src/core/`: portable C++17, no Arduino or ESP-IDF: canvas, palette, arena, random numbers, sines, `Effect`, `Screen`, the runner, and the `Overlay` of transitions and texts.
 - `src/effects/`: one `fx_<name>.cpp` per effect, listed in `registry.cpp`. Portable.
 - `src/ui/`: the talks screens. `ui.cpp` says which `Screen` a tap opens. Portable.
 - `src/schedule/`: the schedule's format, reader and now/next queries. Portable.
@@ -45,6 +47,13 @@ Includes start at `src`: `#include "core/effect.h"`. `make` picks up new `.cpp` 
 - The canvas keeps the previous frame between calls, and nothing else draws on it while an effect plays.
 - No floats in loops over pixels. Aim for 25 frames a second: about 30 ms for each frame on the ESP32.
 - Sending a frame to the display takes 31 ms. By default an effect draws only when that is nearly over. It can draw at the same time, and run about twice as fast, when it returns true from `races_beam()` and gets each row with `canvas.row(y)`, from top to bottom, before it writes to it. `make test` checks that.
+
+## Transitions and texts
+
+- The runner puts an `Overlay` (`src/core/overlay.h`) over the effect: a mask between two effects, or a text. It is painted row by row where the strips are made, on core 0, and never into the canvas. So the old effect moves on while it is covered, the new one starts while everything is covered and moves as it appears, and a text leaves the effect as it was.
+- `strip_us` in the console's `info` says how long the slowest strip took, mask included. It must stay well below the 1024 us that sending one takes.
+- To add a mask, give it a kind, a name and a function in `overlay.cpp`. To add a text, add it to `TEXTS` in `runner.cpp`.
+- This hangs in a crowd: light and dark must never change more than three times in any second. `tests/test_flicker.cpp` measures the whole loop with every effect, and masks and texts over black and white.
 
 ## Write an effect
 

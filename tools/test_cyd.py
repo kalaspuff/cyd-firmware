@@ -68,7 +68,7 @@ class Commands(unittest.TestCase):
     def test_a_run_on_a_good_line(self):
         with fake_device() as port, tempfile.TemporaryDirectory() as folder:
             a, b = pathlib.Path(folder, "a.png"), pathlib.Path(folder, "b.png")
-            done = run(port, "run", "time", "fx rings", "wait 0.6", f"shot {a}", "tap 160 120", f"shot {b} 2", "bench 200", "flip", "info", "effects")
+            done = run(port, "run", "time", "fx rings", "wait 2.5", f"shot {a}", "tap 160 120", f"shot {b} 2", "bench 200", "flip", "info", "effects")
             self.assertEqual(done.returncode, 0, done.stderr)
             for expected in ("certain", "taps 1 last 160,120", "flips 1", "arena"):
                 self.assertIn(expected, done.stdout)
@@ -76,6 +76,18 @@ class Commands(unittest.TestCase):
             self.assertEqual((width, height, len(pixels)), (320, 240, 240 * 961))
             self.assertGreater(len({pixels[i : i + 3] for i in range(1, 961, 3)}), 4)
             self.assertEqual(read_png(b)[:2], (640, 480))
+
+    def test_texts_and_transitions(self):
+        with fake_device() as port, tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "text.png")
+            done = run(port, "run", "wait 1", "text 'CYBER CYBER CYBER'", "wait 0.8", f"shot {path}", "info", "wait 1.5", "wait 1", "next iris", "wait 0.2", "info")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("over flash", done.stdout)
+            self.assertIn("over iris", done.stdout)
+            pixels = read_png(path)[2]
+            self.assertEqual(pixels[1:4], bytes([0xF7, 0xEF, 0x18]))  # the logo's yellow, in RGB565
+            self.assertEqual({pixels[i + 1 : i + 4] for i in range(961 * 40, 961 * 41 - 1, 3)}, {b"\0\0\0", pixels[1:4]})
+            self.assertEqual(run(port, "next sideways").returncode, 1)
 
     def test_a_failure_stops_the_run(self):
         with fake_device() as port:

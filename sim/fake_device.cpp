@@ -70,12 +70,14 @@ struct Fake final : ConsoleDevice {
   void info(Console& out) override {
     out.line("version fake");
     out.line("playing %s", runner.playing());
+    out.line("over %s", overlay_name(runner.overlay().kind));
     out.line("taps %d last %d,%d", taps, last_x, last_y);
     out.line("flips %d", flips);
     out.line("faults %u", unsigned(bad));
   }
   void tap(int x, int y) override { taps++, last_x = x, last_y = y, runner.tap(x, y); }
-  void next() override { runner.next(); }
+  void next(int kind) override { runner.next(kind); }
+  bool flash(const char* text) override { return runner.flash(text); }
   void play(const char* name) override { runner.play(name); }
   WallTime time() override {
     WallTime t = set;
@@ -90,8 +92,8 @@ struct Fake final : ConsoleDevice {
     taps = flips = 0, set = {};
     runner.restart();
   }
-  bool freeze(const uint8_t*& canvas, const Palette*& palette) override {
-    canvas = pixels, palette = shown;
+  bool freeze(const uint8_t*& canvas, const Palette*& palette, const Overlay*& overlay) override {
+    canvas = pixels, palette = shown, overlay = &runner.overlay();
     return frozen = shown != nullptr;
   }
   void resume() override { frozen = false; }

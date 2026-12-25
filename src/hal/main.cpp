@@ -28,9 +28,9 @@ std::atomic<uint32_t> boot_ms{0};
 // --- What other tasks ask of the one that draws -------------------------------------------------
 
 struct Event {
-  enum Kind : uint8_t { Tap, Next, Play, Freeze, Bench, EndBench } kind;
-  int x, y;          // Tap; Bench: which effect, how long
-  const char* name;  // Play
+  enum Kind : uint8_t { Tap, Next, Play, Flash, Freeze, Bench, EndBench } kind;
+  int x, y;          // Tap; Next: which transition; Bench: which effect, how long
+  const char* name;  // Play; Flash: nullptr for any text
 };
 QueueHandle_t events;
 SemaphoreHandle_t answered;            // the drawer has done what Freeze and Bench ask
@@ -105,8 +105,12 @@ void handle(const Event& e) {
   const uint32_t from = millis();
   switch (e.kind) {
     case Event::Tap: runner->tap(e.x, e.y); return;
-    case Event::Next: runner->next(); return;
+    case Event::Next: runner->next(e.x); return;
     case Event::Play: runner->play(e.name); return;
+    case Event::Flash:
+      runner->flash(e.name);
+      xSemaphoreGive(answered);
+      return;
     case Event::Freeze:
       xSemaphoreGive(answered);
       while (frozen) delay(2);
@@ -173,9 +177,11 @@ struct Device final : ConsoleDevice {
   void info(Console& out) override {
     out.line("version %s", FIRMWARE_VERSION);
     out.line("playing %s", runner->playing());
+    out.line("over %s", overlay_name(runner->overlay().kind));
     out.line("fps %u.%u", unsigned(speed.fps10 / 10), unsigned(speed.fps10 % 10));
     out.line("draw_ms %u.%u worst %u.%u", unsigned(speed.draw_us / 1000), unsigned(speed.draw_us / 100 % 10),
              unsigned(speed.worst_us / 1000), unsigned(speed.worst_us / 100 % 10));
+    out.line("strip_us worst %u of 1024", unsigned(display_slowest_strip_us()));
     out.line("heap_free %u", unsigned(esp_get_free_heap_size()));
     out.line("heap_block %u", unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
     out.line("heap_least %u", unsigned(esp_get_minimum_free_heap_size()));
@@ -187,8 +193,12 @@ struct Device final : ConsoleDevice {
   }
 
   void tap(int x, int y) override { post_tap(x, y); }
-  void next() override { post({Event::Next, 0, 0, nullptr}); }
+  void next(int kind) override { post({Event::Next, kind, 0, nullptr}); }
   void play(const char* name) override { post({Event::Play, 0, 0, name}); }
+  bool flash(const char* text) override {
+    // The text is the console's, so this waits until the runner has read it.
+    return (!text || BigText().set(text)) && ask({Event::Flash, 0, 0, text}, 1000);
+  }
   WallTime time() override { return clock_now(); }
   void set_time(int64_t unix_s) override { clock_set(unix_s * 1000); }
   void flip() override { flip_now = true; }
@@ -196,10 +206,10 @@ struct Device final : ConsoleDevice {
     Serial.flush();
     esp_restart();
   }
-  bool freeze(const uint8_t*& canvas, const Palette*& palette) override {
+  bool freeze(const uint8_t*& canvas, const Palette*& palette, const Overlay*& overlay) override {
     frozen = true;
     if (!ask({Event::Freeze, 0, 0, nullptr}, 1000) || !shown) return frozen = false;
-    canvas = runner->canvas().px, palette = shown;
+    canvas = runner->canvas().px, palette = shown, overlay = &runner->overlay();
     return true;
   }
   void resume() override { frozen = false; }
@@ -317,7 +327,7 @@ void loop() {
 
   const bool races = runner->races_beam();
   const uint32_t us = timed(runner->canvas(), races, [&] { shown = &runner->frame(loop_ms(), clock_now()); });
-  display_send(runner->canvas().px, *shown);
+  display_send(runner->canvas().px, *shown, runner->overlay());
   speed.count(us);
   if (!boot_ms) {
     display_wait_row(H - 1);

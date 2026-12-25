@@ -1,6 +1,6 @@
 # Assets
 
-The 40C3 style guide as C++ data. Include `assets/<group>.h`; everything is in `namespace assets`. The data stays in flash, and only what a program names is linked into it.
+The 40C3 style guide as C++ data, and the CYBER logo, which is from elsewhere. Include `assets/<group>.h`; everything is in `namespace assets`. The data stays in flash, and only what a program names is linked into it.
 
 `tools/assets/build.py` (needs [uv](https://docs.astral.sh/uv/)) makes every file here except `assets.h`, `assets.cpp` and this one. The same input gives the same bytes. `tools/assets/build.py --sheets build/sheets` draws everything as PNG.
 
@@ -56,6 +56,10 @@ A face is a `Piece`: draw `piece.bitmap` at the cube's position plus `piece.x`, 
 | the big cat | `BIG_CAT_200`, 174 | `BIG_CAT_96`, 84 | `BIG_CAT_48`, 42 |
 
 bip and Blahaj have no pupils: their whole eyes move, by a few pixels. The body is an `Image` (see below), so its colors can be exchanged: pass a table of 16 palette indices as `body_colors`, with `SKIP` for a color to leave out, such as the background of Blahaj (`color::Coral`).
+
+## CYBER: `cyber.h`
+
+`CYBER_304` is the logo of the CYBER stickers, a `Bitmap` of 304 x 73 px with strokes of 13 px. It is not part of the style guide: see the licenses below. Its yellow, #F3EC19, isn't one of the fixed colors, but `Overlay` can paint with it (`src/core/overlay.h`). It is made from `tools/assets/cyber/cyber-logo.png`.
 
 ## Icons: `icons.h`
 
@@ -122,4 +126,4 @@ On a cube, a face's u axis points right and its v axis down in the texture. The 
 
 ## Licenses
 
-The logo, citizens, icons and patterns are [CC0](https://events.ccc.de/congress/2026/infos/styleguide/), by the 40C3 design team. Jersey 10 is under the SIL Open Font License ([LICENSE-Jersey10.txt](LICENSE-Jersey10.txt)); the glyphs it lacks were drawn or combined for this. Hack is under the MIT and Bitstream Vera licenses ([LICENSE-Hack.txt](LICENSE-Hack.txt)).
+The logo, citizens, icons and patterns are [CC0](https://events.ccc.de/congress/2026/infos/styleguide/), by the 40C3 design team. Jersey 10 is under the SIL Open Font License ([LICENSE-Jersey10.txt](LICENSE-Jersey10.txt)); the glyphs it lacks were drawn or combined for this. **The CYBER logo is not CC0: its license is unknown.** Ask before you use it anywhere else. Hack is under the MIT and Bitstream Vera licenses ([LICENSE-Hack.txt](LICENSE-Hack.txt)).

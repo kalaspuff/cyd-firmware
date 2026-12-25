@@ -17,6 +17,8 @@ const char HELP[] =
     "info                 version, speed, memory, why it started\n"
     "effects              their names\n"
     "fx <name|next>       play that effect\n"
+    "next [transition]    play the next effect: iris, blinds, wipe, tiles, dissolve, cube, flash\n"
+    "flash [text]         show a text now\n"
     "tap <x> <y>          as if someone tapped there\n"
     "time [unix seconds]  show or set the clock\n"
     "flip                 turn the picture upside down, or back\n"
@@ -168,9 +170,17 @@ void Console::execute(char* text) {
     int found = -1;
     for (int i = 0; i < EFFECT_COUNT; i++)
       if (!strcmp(EFFECTS[i]->name(), args)) found = i;
-    if (!strcmp(args, "next")) device_.next();
+    if (!strcmp(args, "next")) device_.next(Overlay::None);
     else if (found >= 0) device_.play(EFFECTS[found]->name());
     else error = "no such effect, see: effects";
+  } else if (is("next")) {
+    int kind = Overlay::None;
+    for (int i = 1; overlay_name(i); i++)
+      if (!strcmp(overlay_name(i), args)) kind = i;
+    if (kind || !*args) device_.next(kind);
+    else error = "next [iris|blinds|wipe|tiles|dissolve|cube|flash]";
+  } else if (is("flash")) {
+    if (!device_.flash(*args ? args : nullptr)) error = "that text is too long";
   } else if (is("time")) {
     // Times before 2026 or after 2099 are mistakes, such as milliseconds.
     if (number(rest, 1767225600, 4102444800, a) && !*rest) device_.set_time(a);
@@ -178,7 +188,7 @@ void Console::execute(char* text) {
   } else if (is("flip")) {
     device_.flip();
   } else if (is("shot")) {
-    if (!frozen_ && !device_.freeze(canvas_, palette_)) {
+    if (!frozen_ && !device_.freeze(canvas_, palette_, overlay_)) {
       error = "can't stop the drawing";
     } else {
       frozen_ = true;
@@ -221,7 +231,41 @@ void Console::bench_line(int i) {
 void Console::shot() {
   number_ = -1, at_ = 0, packet_n_ = 0;
   pulled_ms_ = now_ms_;
-  line("%u %08x", unsigned(PICTURE_BYTES), unsigned(crc32(canvas_, size_t(W) * H, crc32(palette_->rgb565, PALETTE_BYTES))));
+  // The texts' yellow isn't in the palette, so the picture gets it in place of a color it doesn't use.
+  free_ = color::Yellow;
+  if (overlay_->kind == Overlay::Text) {
+    bool used[256] = {};
+    for (size_t i = 0; i < size_t(W) * H; i++) used[canvas_[i]] = true;
+    for (int i = color::FirstFree; i < 256; i++)
+      if (!used[i]) free_ = i;
+  }
+  uint32_t crc = 0;
+  const uint8_t* bytes;
+  for (size_t at = 0, n; (n = picture(at, bytes)); at += n) crc = crc32(bytes, n, crc);
+  line("%u %08x", unsigned(PICTURE_BYTES), unsigned(crc));
+}
+
+// The rest of the row, or of half the palette, that byte `at` of the picture is in: 0 at the end.
+size_t Console::picture(size_t at, const uint8_t*& bytes) {
+  if (at >= PICTURE_BYTES) return 0;
+  if (at < PALETTE_BYTES) {
+    const size_t half = at / 256 * 256;
+    memcpy(row_, reinterpret_cast<const uint8_t*>(palette_->rgb565) + half, 256);
+    if (overlay_->kind == Overlay::Text && size_t(free_) / 128 == half / 256) {
+      const uint16_t yellow = Overlay::rgb565(Overlay::LOGO_YELLOW);
+      memcpy(row_ + free_ % 128 * 2, &yellow, 2);
+    }
+    bytes = row_ + (at - half);
+    return 256 - (at - half);
+  }
+  const size_t y = (at - PALETTE_BYTES) / W, x = (at - PALETTE_BYTES) % W;
+  memcpy(row_, canvas_ + y * W, W);
+  uint8_t colors[Overlay::COLORS];
+  for (int i = 0; i < 16; i++) colors[i] = uint8_t(i);
+  colors[Overlay::LOGO_YELLOW] = uint8_t(free_);
+  overlay_->paint(int(y), row_, colors);
+  bytes = row_ + x;
+  return W - x;
 }
 
 bool Console::pull(long wanted) {
@@ -234,20 +278,21 @@ bool Console::pull(long wanted) {
 }
 
 void Console::pack() {
-  size_t taken = 0, n;
-  if (at_ < PALETTE_BYTES) {
-    n = rle_pack(reinterpret_cast<const uint8_t*>(palette_->rgb565) + at_, PALETTE_BYTES - at_, packet_ + HEADER, PAYLOAD, taken);
-  } else {
-    n = rle_pack(canvas_ + (at_ - PALETTE_BYTES), PICTURE_BYTES - at_, packet_ + HEADER, PAYLOAD, taken);
+  size_t n = 0, from = at_;
+  const uint8_t* bytes;
+  while (const size_t left = picture(at_, bytes)) {
+    size_t taken = 0;
+    n += rle_pack(bytes, left, packet_ + HEADER + n, PAYLOAD - n, taken);
+    if (!taken) break;
+    at_ += taken;
   }
   uint8_t* p = packet_;
   put(p, 0x3CC35AA5, 4);
   put(p, uint32_t(number_), 2);
   put(p, uint32_t(n), 2);
-  put(p, uint32_t(at_), 4);
+  put(p, uint32_t(from), 4);
   put(p, crc32(packet_ + HEADER, n, crc32(packet_ + 4, 8)), 4);
   packet_n_ = HEADER + n;
-  at_ += taken;
 }
 
 void Console::resume() {
