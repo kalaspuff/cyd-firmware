@@ -9,6 +9,7 @@ namespace {
 // safe from: tests/test_flicker.cpp measures it.
 constexpr uint32_t CALM_MS = 700, SCREEN_CALM_MS = 1000;  // the second after a screen opened
 
+constexpr uint32_t DEAF_MS = 300;    // taps don't count for that long after the screen opened or closed
 constexpr uint32_t INVERT_MS = 360;  // yellow on black for that long
 constexpr uint32_t LINE_MS = 180;    // from one line to the next
 
@@ -55,6 +56,7 @@ bool Runner::races_beam() const {
 }
 
 void Runner::tap(int x, int y) {
+  if (deaf_ms_) return;  // the second half of a double tap
   if (phase_ == Phase::Screen) screen_->tap(x, y);
   else if (screen_) open_screen_ = true;
   else next();
@@ -87,7 +89,7 @@ bool Runner::flash(const char* text) {
 
 void Runner::restart() {
   end();
-  phase_ = Phase::Boot, target_ = -1, asked_kind_ = 0, calm_ms_ = 0;
+  phase_ = Phase::Boot, target_ = -1, asked_kind_ = 0, calm_ms_ = deaf_ms_ = 0;
   open_screen_ = asked_text_ = false;
 }
 
@@ -266,8 +268,10 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
 
   const uint32_t passed = now_ms - last_ms_, dt = passed < 100 ? passed : 100;
   last_ms_ = now_ms;
+  deaf_ms_ -= passed < deaf_ms_ ? passed : deaf_ms_;
 
   if (phase_ != Phase::Screen && open_screen_) {
+    deaf_ms_ = DEAF_MS;
     end();
     calm_ms_ = SCREEN_CALM_MS;
     open_screen_ = still_ = false;
@@ -289,6 +293,7 @@ const Palette& Runner::frame(uint32_t now_ms, const WallTime& wall) {
       if (target_ < 0) target_ = (index_ + 1) % count_;
       phase_ = Phase::Play;
       still_ = true;
+      deaf_ms_ = DEAF_MS;
     }
     return pal_;
   }

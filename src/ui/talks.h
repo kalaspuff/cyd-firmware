@@ -7,7 +7,8 @@
 #include "core/screen.h"
 #include "schedule/schedule.h"
 
-// Shows this schedule instead of the built-in one, or that one again for nullptr. Call it from any
+// Shows this schedule instead of the built-in one, or that one again for nullptr
+// or one without any talks. Call it from any
 // task: it counts from the next time the screen opens. The schedule and its bytes must stay
 // unchanged until another one has been given and the screen has opened again.
 void talks_use_schedule(const schedule::Schedule* s);
@@ -54,14 +55,15 @@ struct TalksScreen final : Screen {
   void zone(int x, int y, int w, int h, Act act, int arg = 0);
   bool pressed(Act act, int arg = 0) const;
   int label(int x, int top, const Font& font, const char* text, uint8_t c, int room);
-  void close_button();
-  void back_button(int w);
-  void clock_button(int x, int w);
+  void close_button(int w, int h);  // the size of its zone
+  void back_button(int w, int h);
+  void clock_button();
   void halls();
   void hall_row(int r, int y);
   void lay_out(Title& title, const schedule::Talk& talk, bool running);
   void flag(int x, int y);
-  void draw_title(Title& title, int x, int y);
+  int break_title(Title& title, int w);
+  void draw_title(Title& title, int x, int y, uint8_t c);
   void hall();
   int hall_talk(const schedule::Talk& talk, int later);
   void list_row(const schedule::Talk& talk, int y, int h);
@@ -69,6 +71,7 @@ struct TalksScreen final : Screen {
   void all_over();
   void change_digit(int digit, int by);
   void load_digits();
+  bool time_chosen() const;
 
   Canvas* canvas_ = nullptr;
   schedule::Schedule built_in_;
@@ -90,6 +93,7 @@ struct TalksScreen final : Screen {
   int shown_ = -1;
 
   // The clock as it is being set: 0 to 3 are hh:mm.
+  static constexpr int8_t NO_DIGIT = -1;
   int8_t digit_[4] = {};
   int8_t day_ = 0;       // 27 to 30, or 0
   bool edited_ = false;  // until then it goes with the time

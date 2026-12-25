@@ -19,9 +19,9 @@ using schedule::Talk;
 
 namespace {
 
-constexpr int HEADER = 28;                 // the height of the bar on top
+constexpr int HEADER = 29;                 // the height of the bar on top
 constexpr int ROW = (H - 30) / schedule::kRooms;
-constexpr int CLOCK_X = 186, CLOCK_W = 88, CLOSE_X = 276;
+constexpr int CLOCK_X = 186, CLOCK_W = 84, CLOSE_X = 272, BACK_W = 48;
 constexpr int TAG_W = 78, TITLE_X = 83, TITLE_W = W - 6 - TITLE_X;
 
 // A long title shows its beginning for longer than the rest.
@@ -116,15 +116,6 @@ void arrow_left(Canvas& canvas, int cx, int cy, uint8_t c) {
   draw_line(canvas, cx - 9, cy, cx - 1, cy + 8, c, 4);
 }
 
-// A box that fills up from the left: color on dark where it's empty, dark on color where it's full.
-void gauge(Canvas& canvas, int x, int y, int w, int h, uint8_t c, int filled) {
-  canvas.frame(x, y, w, h, c);
-  for (int j = y + 1; j < y + h - 1; j++) {
-    uint8_t* row = canvas.px + j * W;
-    for (int i = x + 1; i < x + filled && i < x + w - 1; i++) row[i] = row[i] == c ? uint8_t(color::Dark) : c;
-  }
-}
-
 // "15:15", or "Mon 11:00" when that isn't today.
 Text when(uint32_t now, uint32_t then) {
   return day_number(then) == day_number(now) ? clock_text(then) : format("%s %s", weekday(then), clock_text(then).s);
@@ -142,7 +133,7 @@ void talks_use_schedule(const schedule::Schedule* s) { given = s; }
 
 void TalksScreen::open(FrameCtx& ctx, Canvas&, Palette& pal, const WallTime& wall) {
   schedule_ = given;
-  if (!schedule_) {
+  if (!schedule_ || !schedule_->count()) {
     if (!built_in_.count()) built_in_.open(schedule::kBuiltIn, schedule::kBuiltInSize);
     schedule_ = &built_in_;
   }
@@ -169,7 +160,7 @@ void TalksScreen::go(View view) {
 void TalksScreen::tap(int x, int y) {
   tapped_ms_ = t_ms_;
   Zone hit{};
-  for (int i = 0; i < zone_count_; i++) {
+  for (int i = 0; i < zone_count_ && hit.act == Act::None; i++) {  // the first one wins
     const Zone& z = zones_[i];
     if (x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h) hit = z;
   }
@@ -188,7 +179,7 @@ void TalksScreen::tap(int x, int y) {
     case Act::Up: change_digit(hit.arg, 1); break;
     case Act::Down: change_digit(hit.arg, -1); break;
     case Act::Set:
-      if (!day_) break;
+      if (!day_ || !time_chosen()) break;
       // Untouched, the time was right to the second: only say that it can be trusted.
       if (!edited_) clock_set(wall_.unix_s * 1000);
       else clock_set((int64_t(schedule::kEventBegin) + (day_ - FIRST_DAY) * 86400 + (digit_[0] * 10 + digit_[1]) * 3600 +
@@ -200,7 +191,7 @@ void TalksScreen::tap(int x, int y) {
 
 void TalksScreen::load_digits() {
   day_ = 0;
-  digit_[0] = 1, digit_[1] = 2, digit_[2] = digit_[3] = 0;
+  for (int8_t& d : digit_) d = NO_DIGIT;
   if (wall_.trust == TimeTrust::None) return;
   const HamburgTime h = schedule::hamburg_time(uint32_t(wall_.unix_s));
   digit_[0] = int8_t(h.hour / 10), digit_[1] = int8_t(h.hour % 10);
@@ -208,9 +199,16 @@ void TalksScreen::load_digits() {
   if (h.month == 12 && h.day >= FIRST_DAY && h.day <= LAST_DAY) day_ = int8_t(h.day);
 }
 
+bool TalksScreen::time_chosen() const {
+  for (const int8_t d : digit_)
+    if (d == NO_DIGIT) return false;
+  return true;
+}
+
 void TalksScreen::change_digit(int digit, int by) {
   const int limit[4] = {3, digit_[0] == 2 ? 4 : 10, 6, 10};
-  digit_[digit] = int8_t((digit_[digit] + by + limit[digit]) % limit[digit]);
+  if (digit_[digit] == NO_DIGIT) digit_[digit] = by > 0 ? 0 : int8_t(limit[digit] - 1);
+  else digit_[digit] = int8_t((digit_[digit] + by + limit[digit]) % limit[digit]);
   if (digit_[0] == 2 && digit_[1] > 3) digit_[1] = 3;
   edited_ = true;
 }
@@ -235,26 +233,26 @@ int TalksScreen::label(int x, int top, const Font& font, const char* text, uint8
   return canvas_->text(x, line_y(font, top), font, text, c);
 }
 
-void TalksScreen::close_button() {
-  canvas_->frame(CLOSE_X, 0, W - CLOSE_X, HEADER, color::Light);
-  canvas_->frame(CLOSE_X + 1, 1, W - CLOSE_X - 2, HEADER - 2, color::Light);
-  cross(*canvas_, (CLOSE_X + W) / 2, HEADER / 2, 7, color::Light);
-  zone(CLOSE_X - 3, 0, W - CLOSE_X + 3, HEADER + 2, Act::Close);
+// A finger near the edge of a resistive panel lands anywhere around what it aims at, so the zones
+// of these two are much larger than what is drawn. They go first, so that they win.
+void TalksScreen::close_button(int w, int h) {
+  for (int i = 0; i < 2; i++) canvas_->frame(CLOSE_X + i, i, W - CLOSE_X - 2 * i, HEADER - 2 * i, color::Light);
+  cross(*canvas_, (CLOSE_X + W) / 2, HEADER / 2, 8, color::Light);
+  zone(W - w, 0, w, h, Act::Close);
 }
 
-void TalksScreen::back_button(int w) {
-  canvas_->rect(0, 0, 42, HEADER, color::Light);
-  arrow_left(*canvas_, 21, HEADER / 2, color::Dark);
-  zone(0, 0, w, HEADER + 2, Act::Back);
+void TalksScreen::back_button(int w, int h) {
+  canvas_->rect(0, 0, BACK_W, HEADER, color::Light);
+  arrow_left(*canvas_, BACK_W / 2, HEADER / 2, color::Dark);
+  zone(0, 0, w, h, Act::Back);
 }
 
-void TalksScreen::clock_button(int x, int w) {
+void TalksScreen::clock_button() {
   const bool sure = wall_.trust == TimeTrust::Certain;
   if (!sure) canvas_->rect(CLOCK_X, 0, CLOCK_W, HEADER, WARNING);
   const Text t = format("%s%s", clock_text(now_).s, sure ? "" : "?");
   const int right = CLOSE_X - (sure ? 8 : 2);
   label(right - text_width(JERSEY_20, t.s), 4, JERSEY_20, t.s, sure ? color::Light : color::Dark, CLOCK_W - 1);
-  zone(x, 0, w, HEADER + 2, Act::Clock);
 }
 
 void TalksScreen::flag(int x, int y) {
@@ -264,14 +262,33 @@ void TalksScreen::flag(int x, int y) {
   canvas_->rect(x + 1, y + 7, FLAG_W - 2, 3, FLAG_GOLD);
 }
 
+// Breaks a title into pages of two lines. A page ends with an ellipsis while more follows.
+int TalksScreen::break_title(Title& title, int w) {
+  int n = 0;
+  for (const char* rest = title.text; n + 2 <= MAX_LINES;) {
+    const int lines = wrap_text(*title.font, rest, w, title.lines + n, 2);
+    n += lines;
+    if (!lines) break;
+    const TextLine& last = title.lines[n - 1];
+    if (last.tail != TextLine::Ellipsis || last.text + last.bytes == rest) break;
+    // On to the next word. The ellipsis stands for a comma, a colon or a dash before it, too.
+    rest = last.text + last.bytes;
+    const char* word = rest;
+    while (*word && strchr(",;:.-", *word)) word++;
+    if (*word == ' ') rest = word;
+    while (*rest == ' ') rest++;
+  }
+  return n;
+}
+
 void TalksScreen::lay_out(Title& title, const Talk& talk, bool running) {
   copy(title.text, talk.title);
   constexpr int ROOM = TITLE_W - FLAG_W - FLAG_GAP;
   title.font = running && text_width(JERSEY_20, title.text) <= (german(talk) ? ROOM : TITLE_W) ? &JERSEY_20 : &JERSEY_10;
-  const auto wrap = [&](int w) { return wrap_text(*title.font, title.text, w, title.lines, MAX_LINES); };
+  const auto wrap = [&](int w) { return break_title(title, w); };
   title.count = wrap(TITLE_W);
   title.flag = Flag::None;
-  if (!german(talk) || !title.count) return;
+  if (!running || !german(talk) || !title.count) return;  // while it waits, the flag is beside its time
   if (title.count <= 2 && title.lines[title.count - 1].width <= ROOM) {
     title.flag = Flag::Behind;
   } else if (const int narrow = wrap(ROOM); (narrow + 1) / 2 == (title.count + 1) / 2) {
@@ -285,12 +302,12 @@ void TalksScreen::lay_out(Title& title, const Talk& talk, bool running) {
 
 // A title in the overview: one large line where a running talk's fits, or two small ones, which show all of most
 // titles. The rest of a longer one rolls in, two lines at a time, and each pair stands still for a while.
-void TalksScreen::draw_title(Title& title, int x, int y) {
+void TalksScreen::draw_title(Title& title, int x, int y, uint8_t c) {
   const Font& font = *title.font;
   if (!title.count) return;  // it has only spaces
   if (title.count == 1) {
     const bool large = &font == &JERSEY_20;
-    const int end = draw_text(*canvas_, font, x, line_y(font, large ? y + 5 : y + 10), title.lines[0], color::Light);
+    const int end = draw_text(*canvas_, font, x, line_y(font, large ? y + 5 : y + 10), title.lines[0], c);
     if (title.flag == Flag::Behind) flag(end + FLAG_GAP, y + 10);
     return;
   }
@@ -308,18 +325,20 @@ void TalksScreen::draw_title(Title& title, int x, int y) {
   for (int i = 0; i < 4; i++) {  // this page and the one that follows it
     const int line = i < 2 ? page * 2 + i : (page + 1) % pages * 2 + i - 2;
     if (line < title.count && (i < 2 || rolled))
-      draw_between(*canvas_, font, x, top + i * PITCH - rolled, title.lines[line], color::Light, y, y + WINDOW + 3);
+      draw_between(*canvas_, font, x, top + i * PITCH - rolled, title.lines[line], c, y, y + WINDOW + 3);
   }
   if (title.flag == Flag::Behind) flag(x + title.lines[1].width + FLAG_GAP, y + 3 + PITCH);
   if (title.flag == Flag::Corner) flag(W - 6 - FLAG_W, y + 3);
   // Which part of the title this is.
   for (int i = 0; pages > 1 && i < pages; i++)
-    canvas_->rect(W - 4, y + 3 + i * 24 / pages, 4, 24 / pages - 2, uint8_t(i == page ? color::Light : color::Forest));
+    canvas_->rect(W - 4, y + 3 + i * 24 / pages, 4, 24 / pages - 2, i == page ? c : uint8_t(color::Forest));
 }
 
 // -------------------------------------------------------------------------------- All five halls
 
 void TalksScreen::halls() {
+  close_button(72, 44);
+  zone(0, 0, W - 80, HEADER + 1, Act::Clock);
   const HamburgTime h = schedule::hamburg_time(now_);
   if (wall_.trust == TimeTrust::Certain) {
     uint32_t first = 0;
@@ -329,14 +348,14 @@ void TalksScreen::halls() {
     }
     const Text left = now_ < first && first - now_ < 9 * 86400 ? format("Talks in %s", span(now_, first).s)
                       : h.congress_day ? format("%s %d \u00b7 Day %d", weekday(now_), h.day, h.congress_day)
-                                        : format("%s %d", weekday(now_), h.day);
+                                       : format("%s %d", weekday(now_), h.day);
     label(6, 4, JERSEY_20, left.s, color::Light, CLOCK_X);
+    clock_button();
   } else {
-    canvas_->rect(0, 0, CLOCK_X, HEADER, WARNING);
-    label(6, 4, JERSEY_20, "Is it really", color::Dark, CLOCK_X);
+    // The day may be as wrong as the time.
+    canvas_->rect(0, 0, CLOSE_X - 2, HEADER, WARNING);
+    label(6, 4, JERSEY_20, format("Is it %s %d, %s?", weekday(now_), h.day, clock_text(now_).s).s, color::Dark, CLOSE_X - 10);
   }
-  clock_button(0, CLOSE_X - 3);
-  close_button();
   if (schedule_->over(now_)) return all_over();
   for (int r = 0; r < schedule::kRooms; r++) hall_row(r, 30 + r * ROW);
 }
@@ -365,28 +384,37 @@ void TalksScreen::hall_row(int r, int y) {
                     : running ? format("%s%s%s", about, span(now_, talk.end).s, *about || talk.end - now_ > 99 * 60 ? "" : " left")
                     : main >= 0 ? format("in %s%s", about, span(now_, talk.start).s)
                                 : format("\u2013");
-  if (running) canvas_->rect(0, y, TAG_W, 20, c);
+  canvas_->frame(0, y, TAG_W, ROW - 2, c);
+  if (running) canvas_->rect(0, y, TAG_W, 19, c);
   const char* name = schedule::room_name(room);
   label((TAG_W - text_width(JERSEY_10, name)) / 2, y + 5, JERSEY_10, name, running ? uint8_t(color::Dark) : c, TAG_W - 4);
+  const int time_y = running ? y + 22 : y + 25;
   const int time_x = (TAG_W - text_width(JERSEY_10, time.s) - (flagged ? FLAG_W + FLAG_GAP : 0)) / 2;
-  const int time_end = label(time_x, y + 25, JERSEY_10, time.s, running ? c : uint8_t(color::Light), TAG_W - 4);
-  if (running) gauge(*canvas_, 0, y + 20, TAG_W, ROW - 22, c, part(talk, now_, TAG_W));
-  else canvas_->frame(0, y, TAG_W, ROW - 2, c);
-  if (flagged) flag(time_end + FLAG_GAP, y + 24);
+  const int time_end = label(time_x, time_y, JERSEY_10, time.s, color::Light, TAG_W - 4);
+  if (running) {
+    canvas_->rect(1, y + 35, TAG_W - 2, 4, color::Forest);
+    canvas_->rect(1, y + 35, part(talk, now_, TAG_W - 2), 4, c);
+  }
+  if (flagged) flag(time_end + FLAG_GAP, time_y);
   zone(0, y, W, ROW, Act::Hall, r);
 
   if (main < 0) {
-    label(TITLE_X, y + 10, JERSEY_10, "No more talks in English", color::Sage, TITLE_W);
     const int count = schedule_->count(room);
+    label(TITLE_X, y + 10, JERSEY_10, count ? "No more talks in English" : "No talks listed", color::Sage, TITLE_W);
     if (count) label(TITLE_X, y + 30, JERSEY_10, format("The last one was %s", when(now_, schedule_->talk(room, count - 1).start).s).s, c, TITLE_W);
     return;
   }
-  draw_title(title, TITLE_X, y);
-
-  // The schedule leaves out most talks in German, so a hall without one from it isn't free.
   if (!running) {
-    label(TITLE_X, y + 30, JERSEY_10, format("No English talk, next %s", when(now_, talk.start).s).s, c, TITLE_W);
-  } else if (at.next < 0) {
+    // First when, then what, and dimmer than what runs. The schedule leaves out most talks in
+    // German, so a hall without one from it isn't free.
+    const char* what = german(talk) ? "Next" : "Next in English";
+    const int end = label(TITLE_X, y + 3, JERSEY_10, format("%s %s", what, when(now_, talk.start).s).s, c, TITLE_W);
+    if (german(talk)) flag(end + FLAG_GAP, y + 2);
+    return draw_title(title, TITLE_X, title.count == 1 ? y + 9 : y + 13, color::Sage);
+  }
+  draw_title(title, TITLE_X, y, color::Light);
+
+  if (at.next < 0) {
     label(TITLE_X, y + 30, JERSEY_10, german(talk) ? "The last one here" : "Last English talk here", c, TITLE_W);
   } else {
     const Talk next = schedule_->talk(room, at.next);
@@ -422,20 +450,23 @@ void TalksScreen::all_over() {
 void TalksScreen::hall() {
   const int r = int(room_);
   const uint8_t c = HALL_COLOR[r];
-  back_button(CLOCK_X - 2);
-  canvas_->rect(44, 0, CLOCK_X - 48, HEADER, c);
-  label(52, 4, JERSEY_20, schedule::room_name(room_), color::Dark, CLOCK_X - 56);
-  clock_button(CLOCK_X - 2, CLOSE_X - 1 - CLOCK_X);
-  close_button();
+  // Nothing just below the header reacts, so these reach down there.
+  close_button(76, 56);
+  back_button(80, 56);
+  zone(80, 0, CLOCK_X - 88, HEADER + 3, Act::Back);  // the hall's name
+  zone(CLOCK_X, 0, 52, HEADER + 3, Act::Clock);
+  canvas_->rect(BACK_W + 2, 0, CLOCK_X - BACK_W - 4, HEADER, c);
+  label(BACK_W + 6, 4, JERSEY_20, schedule::room_name(room_), color::Dark, CLOCK_X - BACK_W - 8);
+  clock_button();
 
   const NowNext at = schedule_->at(room_, now_);
   const int current = at.now >= 0 ? at.now : at.next;
   if (picked_ >= 0 && (current < 0 || picked_ <= current)) picked_ = -1;  // time has caught up with it
   shown_ = picked_ >= 0 ? picked_ : current;
   if (shown_ < 0) {
-    label(6, 76, JERSEY_30, "No more talks", c, W - 12);
-    label(6, 116, JERSEY_30, "in English here", c, W - 12);
     const int talks = schedule_->count(room_);
+    label(6, 76, JERSEY_30, talks ? "No more talks" : "No talks", c, W - 12);
+    label(6, 116, JERSEY_30, talks ? "in English here" : "listed here", c, W - 12);
     if (talks) label(6, 170, JERSEY_20, format("The last was %s", when(now_, schedule_->talk(room_, talks - 1).start).s).s, color::Light, W - 12);
     return;
   }
@@ -488,7 +519,7 @@ void TalksScreen::list_row(const Talk& talk, int y, int h) {
   const Text start = clock_text(talk.start);
   if (below) label(6, middle - 12, JERSEY_10, start.s, c, 70), flag(6, middle + 1);
   else label(6, middle - 10, JERSEY_20, start.s, c, 70);
-  for (int i = 0; i < n; i++) draw_text(*canvas_, JERSEY_10, x, line_y(JERSEY_10, top(i)), lines[i], color::Light);
+  for (int i = 0; i < n; i++) draw_text(*canvas_, JERSEY_10, x, line_y(JERSEY_10, top(i)), lines[i], color::Sage);
 }
 
 // One talk in full. Returns where the space below it begins.
@@ -514,7 +545,7 @@ int TalksScreen::hall_talk(const Talk& talk, int later) {
     canvas_->rect(6, y, part(talk, now_, W - 12), 5, c);
   } else {
     canvas_->hline(6, y + 2, W - 12, c);
-    if (picked_ < 0) y += 8, label(6, y, JERSEY_10, "No English talk here now", color::Sage, W - 12), y += 6;
+    if (picked_ < 0 && !german(talk)) y += 8, label(6, y, JERSEY_10, "Next in English", c, W - 12), y += 6;
   }
   y += 12;
 
@@ -531,7 +562,7 @@ int TalksScreen::hall_talk(const Talk& talk, int later) {
   int k = wrap_text(JERSEY_10, who, W - 12, names, 2);
   const int room = H - y - k * 14 - (later ? 34 : 0);
   if (n * pitch > room) font = &JERSEY_10, pitch = 15, n = wrap_text(*font, s, W - 12, lines, 7);
-  for (int i = 0; i < n; i++, y += pitch) draw_text(*canvas_, *font, 6, line_y(*font, y), lines[i], color::Light);
+  for (int i = 0; i < n; i++, y += pitch) draw_text(*canvas_, *font, 6, line_y(*font, y), lines[i], running ? color::Light : color::Sage);
   y += 3;
   if (k == 2 && names[1].tail == TextLine::Ellipsis && H - y - (later ? 34 : 0) >= 3 * 14) k = wrap_text(JERSEY_10, who, W - 12, names, 3);
   for (int i = 0; i < k; i++, y += 14) draw_text(*canvas_, JERSEY_10, 6, line_y(JERSEY_10, y), names[i], c);
@@ -544,9 +575,9 @@ int TalksScreen::hall_talk(const Talk& talk, int later) {
 void TalksScreen::set_clock() {
   const bool known = wall_.trust != TimeTrust::None;
   if (!edited_ && known) load_digits();  // it goes on until someone changes it
-  if (known) back_button(CLOSE_X - 3);
-  label(known ? 52 : 6, 4, JERSEY_20, "Time in Hamburg", color::Light, CLOSE_X - 56);
-  close_button();
+  close_button(known ? 100 : 160, HEADER + 3);
+  if (known) back_button(100, HEADER + 3);
+  label(known ? BACK_W + 8 : 6, 4, JERSEY_20, known ? "Time in Hamburg" : "What time is it?", color::Light, CLOSE_X - BACK_W - 12);
 
   constexpr int DAY_Y = 34, DAY_H = 34, UP_Y = 72, STEP_H = 40, DIGIT_Y = 116, DOWN_Y = 160, SET_Y = 204;
   for (int day = FIRST_DAY; day <= LAST_DAY; day++) {
@@ -573,18 +604,19 @@ void TalksScreen::set_clock() {
       if (up) canvas_->rect(cx - 2, y + STEP_H / 2 - 10, 4, 20, ink);
       zone(x - 2, y - 2, w + 4, STEP_H + 4, act, i);
     }
-    const Text d = format("%d", digit_[i]);
+    const Text d = digit_[i] == NO_DIGIT ? format("-") : format("%d", digit_[i]);
     label(cx - text_width(JERSEY_40, d.s) / 2 + 2, DIGIT_Y, JERSEY_40, d.s, color::Light, w);
   }
   canvas_->rect(157, DIGIT_Y + 8, 6, 6, color::Light);
   canvas_->rect(157, DIGIT_Y + 26, 6, 6, color::Light);
 
-  const Text set = day_ ? format("Set %s %d, %d%d:%d%d", weekday(uint32_t(schedule::kEventBegin) + uint32_t(day_ - FIRST_DAY) * 86400),
+  const bool ready = day_ && time_chosen();
+  const Text set = ready ? format("Set %s %d, %d%d:%d%d", weekday(uint32_t(schedule::kEventBegin) + uint32_t(day_ - FIRST_DAY) * 86400),
                                  day_, digit_[0], digit_[1], digit_[2], digit_[3])
-                        : format("First pick a day");
-  if (day_) canvas_->rect(0, SET_Y, W, H - SET_Y, color::Green);
+                         : format(day_ ? "Now the time" : time_chosen() ? "Now the day" : "Pick day and time");
+  if (ready) canvas_->rect(0, SET_Y, W, H - SET_Y, color::Green);
   else canvas_->frame(0, SET_Y, W, H - SET_Y, color::Green);
-  label((W - text_width(JERSEY_20, set.s)) / 2, SET_Y + 8, JERSEY_20, set.s, day_ ? color::Dark : color::Green, W - 8);
+  label((W - text_width(JERSEY_20, set.s)) / 2, SET_Y + 8, JERSEY_20, set.s, ready ? color::Dark : color::Green, W - 8);
   zone(0, SET_Y, W, H - SET_Y, Act::Set);
 }
 
