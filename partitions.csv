@@ -1,0 +1,9 @@
+# Name,    Type, SubType, Offset,   Size
+# 4 MB of flash. No over-the-air updates, so the app has one large slot. The build writes otadata,
+# which says to start it.
+nvs,       data, nvs,     0x9000,   0x5000
+otadata,   data, ota,     0xe000,   0x2000
+app0,      app,  ota_0,   0x10000,  0x300000
+# Downloaded schedules: two of up to 256 KB, so that a new one never overwrites the only one.
+schedule,  data, 0x40,    0x310000, 0x80000
+coredump,  data, coredump,0x390000, 0x10000

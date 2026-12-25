@@ -1,0 +1,328 @@
+// The device: core 1 draws, core 0 sends to the display, reads touch and button, and answers the
+// serial console.
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
+#include <esp_system.h>
+
+#include <atomic>
+
+#include "core/console.h"
+#include "core/runner.h"
+#include "hal/clock.h"
+#include "hal/display.h"
+#include "hal/pins.h"
+#include "hal/settings.h"
+#include "hal/touch.h"
+#include "version.h"
+
+namespace {
+
+constexpr uint32_t BAUD = 460800;
+
+Settings settings;
+Arena* arena = nullptr;
+Runner* runner = nullptr;
+std::atomic<uint32_t> boot_ms{0};
+
+// --- What other tasks ask of the one that draws -------------------------------------------------
+
+struct Event {
+  enum Kind : uint8_t { Tap, Next, Play, Freeze, Bench, EndBench } kind;
+  int x, y;          // Tap; Bench: which effect, how long
+  const char* name;  // Play
+};
+QueueHandle_t events;
+SemaphoreHandle_t answered;            // the drawer has done what Freeze and Bench ask
+std::atomic<bool> frozen{false};       // the console sets it before it asks, and clears it to go on
+TaskHandle_t drawing_task;
+const Palette* shown = nullptr;
+BenchResult bench_result;
+
+void post(const Event& e) { xQueueSend(events, &e, pdMS_TO_TICKS(200)); }
+void post_tap(int x, int y) { post({Event::Tap, x, y, nullptr}); }
+
+// --- Speed --------------------------------------------------------------------------------------
+
+struct Speed {
+  std::atomic<uint32_t> fps10{0}, draw_us{0}, worst_us{0};  // over the last second or so
+  uint32_t since = 0, frames = 0, total = 0, worst = 0;
+  void count(uint32_t us) {
+    frames++, total += us;
+    if (us > worst) worst = us;
+    const uint32_t now = micros(), elapsed = now - since;
+    if (elapsed < 1000000) return;
+    fps10 = uint32_t(uint64_t(frames) * 10000000 / elapsed), draw_us = total / frames, worst_us = worst;
+    start(now);
+  }
+  void start(uint32_t now) { since = now, frames = total = worst = 0; }
+} speed;
+
+// Runs `draw` and returns how long it took, without its waits for the display. Unless it races the
+// beam it starts once the whole canvas is free.
+template <typename Draw>
+uint32_t timed(Canvas& canvas, bool races, Draw draw) {
+  if (!races) display_wait_row(H - 1);
+  canvas.wait_row = races ? display_wait_row : nullptr;
+  const uint32_t waited = display_waited_us(), from = micros();
+  draw();
+  const uint32_t us = micros() - from - (display_waited_us() - waited);
+  canvas.wait_row = nullptr;
+  return us;
+}
+
+void bench(int index, uint32_t ms) {
+  Effect& effect = *EFFECTS[index];
+  Canvas& canvas = runner->canvas();
+  static Palette pal;
+  static Rng rng(1);
+  BenchResult r = {};
+  pal.reset();
+  arena->reset();
+  FrameCtx begin{0, 0, rng, *arena};
+  r.start_us = timed(canvas, false, [&] { effect.start(begin, canvas, pal); });
+  const uint32_t from = micros(), from_ms = millis();
+  uint64_t total = 0;
+  for (uint32_t t = 0, last = 0; t < ms; t = millis() - from_ms) {
+    FrameCtx ctx{t, min<uint32_t>(t - last, 100), rng, *arena};
+    last = t;
+    const uint32_t us = timed(canvas, effect.races_beam(), [&] { effect.frame(ctx, canvas, pal); });
+    display_send(canvas.px, pal);
+    total += us, r.frames++;
+    if (us > r.worst_us) r.worst_us = us;
+  }
+  r.elapsed_us = micros() - from;
+  r.average_us = uint32_t(total / r.frames);
+  r.arena_used = uint32_t(arena->used);
+  bench_result = r;
+}
+
+// The time that the effects see: it stands still during a shot or a bench.
+uint32_t paused_ms = 0;
+uint32_t loop_ms() { return millis() - paused_ms; }
+
+void handle(const Event& e) {
+  const uint32_t from = millis();
+  switch (e.kind) {
+    case Event::Tap: runner->tap(e.x, e.y); return;
+    case Event::Next: runner->next(); return;
+    case Event::Play: runner->play(e.name); return;
+    case Event::Freeze:
+      xSemaphoreGive(answered);
+      while (frozen) delay(2);
+      break;
+    case Event::Bench:
+      bench(e.x, uint32_t(e.y));
+      xSemaphoreGive(answered);
+      break;
+    case Event::EndBench: runner->restart(); break;
+  }
+  paused_ms += millis() - from;
+  speed.start(micros());
+}
+
+// --- Touch and button ----------------------------------------------------------------------------
+
+std::atomic<int> last_raw_x{-1}, last_raw_y{-1};
+
+void apply(const Settings& s) { display_set_mode({s.flipped, s.inverted, s.rgb}); }
+
+std::atomic<bool> flip_now{false};
+
+void watch_input(void*) {
+  TapDetector taps;
+  ButtonDetector button;
+  for (TickType_t next = xTaskGetTickCount();; xTaskDelayUntil(&next, pdMS_TO_TICKS(10))) {
+    int x = 0, y = 0;
+    const bool down = touch_read(x, y);
+    if (taps.sample(down, x, y)) {
+      last_raw_x = taps.raw_x, last_raw_y = taps.raw_y;
+      settings.touch.to_screen(taps.raw_x, taps.raw_y, settings.flipped, x, y);
+      post_tap(x, y);
+    }
+    const Press press = button.sample(digitalRead(pin::BOOT) == LOW, millis());
+    if (press == Press::Short) post({Event::Next, 0, 0, nullptr});
+    if (press == Press::Long) flip_now = true;
+    if (flip_now.exchange(false)) {
+      settings.flipped = !settings.flipped;
+      apply(settings);
+      settings_save(settings);
+    }
+    clock_tick();
+  }
+}
+
+// --- The console ---------------------------------------------------------------------------------
+
+const char* reset_reason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on or reset pin";
+    case ESP_RST_SW: return "restarted by the firmware";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default: return "other";
+  }
+}
+
+struct Device final : ConsoleDevice {
+  void write(const void* data, size_t n) override { Serial.write(static_cast<const uint8_t*>(data), n); }
+
+  void info(Console& out) override {
+    out.line("version %s", FIRMWARE_VERSION);
+    out.line("playing %s", runner->playing());
+    out.line("fps %u.%u", unsigned(speed.fps10 / 10), unsigned(speed.fps10 % 10));
+    out.line("draw_ms %u.%u worst %u.%u", unsigned(speed.draw_us / 1000), unsigned(speed.draw_us / 100 % 10),
+             unsigned(speed.worst_us / 1000), unsigned(speed.worst_us / 100 % 10));
+    out.line("heap_free %u", unsigned(esp_get_free_heap_size()));
+    out.line("heap_block %u", unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+    out.line("heap_least %u", unsigned(esp_get_minimum_free_heap_size()));
+    out.line("stack_free %u", unsigned(uxTaskGetStackHighWaterMark(drawing_task)));
+    out.line("reset %s", reset_reason());
+    out.line("uptime_s %u", unsigned(millis() / 1000));
+    out.line("boot_ms %u", unsigned(boot_ms));
+    out.line("flipped %s", settings.flipped ? "yes" : "no");
+  }
+
+  void tap(int x, int y) override { post_tap(x, y); }
+  void next() override { post({Event::Next, 0, 0, nullptr}); }
+  void play(const char* name) override { post({Event::Play, 0, 0, name}); }
+  WallTime time() override { return clock_now(); }
+  void set_time(int64_t unix_s) override { clock_set(unix_s * 1000); }
+  void flip() override { flip_now = true; }
+  void reboot() override {
+    Serial.flush();
+    esp_restart();
+  }
+  bool freeze(const uint8_t*& canvas, const Palette*& palette) override {
+    frozen = true;
+    if (!ask({Event::Freeze, 0, 0, nullptr}, 1000) || !shown) return frozen = false;
+    canvas = runner->canvas().px, palette = shown;
+    return true;
+  }
+  void resume() override { frozen = false; }
+  bool bench(int effect, uint32_t ms, BenchResult& result) override {
+    if (!ask({Event::Bench, effect, int(ms), nullptr}, ms + 10000)) return false;
+    result = bench_result;
+    return true;
+  }
+  void end_bench() override { post({Event::EndBench, 0, 0, nullptr}); }
+
+  bool command(Console& out, const char* name, const char* args, const char*& error) override {
+    if (!strcmp(name, "light")) {
+      int percent, used = 0;
+      if (sscanf(args, "%d%n", &percent, &used) != 1 || args[used] || percent < 0 || percent > 100) {
+        error = "light <0-100>";
+        return true;
+      }
+      settings.light = uint8_t(percent);
+      display_set_light(percent);
+    } else if (!strcmp(name, "panel")) {
+      if (!strcmp(args, "invert")) settings.inverted = !settings.inverted;
+      else if (!strcmp(args, "rgb")) settings.rgb = !settings.rgb;
+      else error = "panel <invert|rgb>";
+      if (error) return true;
+      apply(settings);
+    } else if (!strcmp(name, "touch")) {
+      if (*args) {
+        int l, r, t, b, used = 0;
+        if (sscanf(args, "%d %d %d %d%n", &l, &r, &t, &b, &used) != 4 || args[used] ||
+            max(max(abs(l), abs(r)), max(abs(t), abs(b))) > 4095 ||
+            !TouchCalibration{int16_t(l), int16_t(r), int16_t(t), int16_t(b)}.valid()) {
+          error = "touch [left right top bottom], 0 to 4095";
+          return true;
+        }
+        settings.touch = {int16_t(l), int16_t(r), int16_t(t), int16_t(b)};
+      }
+      out.line("edges %d %d %d %d", settings.touch.left, settings.touch.right, settings.touch.top, settings.touch.bottom);
+      out.line("last_raw %d %d", int(last_raw_x), int(last_raw_y));
+      if (!*args) return true;
+    } else {
+      return false;
+    }
+    settings_save(settings);
+    return true;
+  }
+  const char* help() override {
+    return "light <0-100>        the backlight\n"
+           "panel <invert|rgb>   if the colors are wrong\n"
+           "touch [l r t b]      the last tap as the panel read it; set what it reads at the edges\n";
+  }
+
+ private:
+  static bool ask(const Event& e, uint32_t timeout_ms) {
+    xSemaphoreTake(answered, 0);  // a late answer from before
+    post(e);
+    return xSemaphoreTake(answered, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+  }
+} device;
+
+Console console(device);
+
+void answer_console(void*) {
+  uint8_t buffer[128];
+  for (;;) {
+    const int n = Serial.available();
+    if (n > 0) console.feed(buffer, Serial.read(buffer, min<size_t>(size_t(n), sizeof buffer)), millis());
+    else delay(2);
+    console.tick(millis());
+  }
+}
+
+[[noreturn]] void give_up(const char* what) {
+  for (;;) {
+    Serial.printf("can't start: %s\n", what);
+    delay(2000);
+  }
+}
+
+}  // namespace
+
+void setup() {
+  // The two large blocks first, while memory is in one piece.
+  auto* pixels = static_cast<uint8_t*>(heap_caps_calloc(1, size_t(W) * H, MALLOC_CAP_8BIT));
+  auto* scratch = heap_caps_aligned_alloc(8, ARENA_BYTES, MALLOC_CAP_8BIT);
+  Serial.setRxBufferSize(1024);
+  Serial.setTxBufferSize(1280);
+  Serial.begin(BAUD);
+  if (!pixels || !scratch) give_up("no memory for the canvas");
+
+  for (int led : {pin::LED_RED, pin::LED_GREEN, pin::LED_BLUE}) {
+    pinMode(led, OUTPUT);
+    digitalWrite(led, HIGH);
+  }
+  pinMode(pin::BOOT, INPUT_PULLUP);
+  drawing_task = xTaskGetCurrentTaskHandle();
+  events = xQueueCreate(8, sizeof(Event));
+  answered = xSemaphoreCreateBinary();
+
+  settings = settings_load();
+  clock_begin();
+  touch_begin();
+  if (!display_begin({settings.flipped, settings.inverted, settings.rgb})) give_up("no memory for the display");
+
+  static Arena the_arena(scratch, ARENA_BYTES);
+  static Runner the_runner(Canvas{pixels}, the_arena, esp_random());
+  arena = &the_arena, runner = &the_runner;
+
+  xTaskCreatePinnedToCore(watch_input, "input", 4096, nullptr, 3, nullptr, 0);
+  xTaskCreatePinnedToCore(answer_console, "console", 6144, nullptr, 2, nullptr, 0);
+}
+
+void loop() {
+  Event e;
+  while (xQueueReceive(events, &e, 0) == pdTRUE) handle(e);
+
+  const bool races = runner->races_beam();
+  const uint32_t us = timed(runner->canvas(), races, [&] { shown = &runner->frame(loop_ms(), clock_now()); });
+  display_send(runner->canvas().px, *shown);
+  speed.count(us);
+  if (!boot_ms) {
+    display_wait_row(H - 1);
+    delay(10);  // the last strips
+    display_set_light(settings.light);
+    boot_ms = millis();
+  }
+}
