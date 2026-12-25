@@ -211,7 +211,7 @@ void alerts(int part) {
         Runner runner(Canvas{pixels.data()}, arena, uint32_t(i + 1), set, 2, nullptr, &announcer);
         Watch watch(true);
         bool on = false;
-        for (uint32_t t = 0; t < 26000; t += 30) {
+        for (uint32_t t = 0; t < 46000; t += 30) {
           const Palette& pal = runner.frame(t, {int64_t(STARTS[i] - minutes * MINUTE - 3 + t / 1000), TimeTrust::Certain});
           const bool alert = !strcmp(runner.playing(), "alert");
           seen += alert && !on, on = alert;

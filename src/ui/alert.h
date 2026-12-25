@@ -1,5 +1,6 @@
 // Announces the talks that start in 10 and in 5 minutes, on a split-flap board like the departures at
 // a train station: first the minutes, as large as the screen, then each talk, then all of them.
+// All of that comes twice.
 //
 // The runner asks due() before every frame, and plays this like an effect when it says Now. An alert
 // that comes while the talks screens are open waits for them to close, for up to LATE_S.

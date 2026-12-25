@@ -23,9 +23,10 @@ namespace {
 // ---- The times, in milliseconds
 
 constexpr uint32_t OPENING = 2700, SUMMARY = 4300;
-constexpr uint32_t ONE_TALK = 12000;                 // the whole alert, with its opening
-constexpr uint32_t MOST = 20000, LEAST_PAGE = 2400;  // for several talks: all of it, and a page of a title
+constexpr uint32_t ONE_TALK = 12000;                 // a round with its opening; an alert is two of them
+constexpr uint32_t MOST = 19000, LEAST_PAGE = 2400;  // for several talks: a round, and a page of a title
 constexpr uint32_t COUNT_STEP = 330;                 // while the minutes turn from the last one
+constexpr uint32_t BIG_LATER = 200;                  // in the second round, they follow the line above them
 constexpr uint32_t TURN = 2200;                      // from one text of a row that has two to the other
 constexpr uint32_t BLINK = 500;                      // of the lamp: twice that is a full cycle
 
@@ -357,6 +358,9 @@ struct AlertBoard {
   int look;  // how the citizen was painted
   const Citizen* company[2];  // beside the minutes, or nullptr
   uint32_t t;
+  uint32_t round, begun;  // how long a round is, and when this one began
+  bool again;             // it's the second one
+  bool by_hand;           // asked for by the console, so the minutes aren't the real ones
 
   // A row whose flaps cover whatever is there, unless it is already like that.
   Row& set_row(int i, Flap* f, int y, int count, int zoom, int w, int h, int below) {
@@ -404,13 +408,16 @@ struct AlertBoard {
   void open() {
     const Announced& a = talk[0];
     const bool urgent = a.urgent(), two = a.minutes > 9;
-    company[0] = company[1] = nullptr, look = -1;
+    citizen = company[0] = company[1] = nullptr, look = -1;
     const uint8_t loud = urgent ? uint8_t(Urgent) : full(0);
 
     Row& about = set_row(0, flaps, 0, 10, 4, 32, 52, 2);
     about.period = 70;
     const char* text = talks > 1 ? " TALKS IN " : " TALK IN  ";
-    for (int i = 0; i < 10; i++) send(about, i, uint8_t(text[i]), loud, 0, 1);
+    for (int i = 0; i < 10; i++) {
+      if (again) place(about, i, uint8_t(text[i]), loud, 0);
+      else send(about, i, uint8_t(text[i]), loud, 0, 1);
+    }
 
     Row& big = set_row(1, flaps + 10, 54, two ? 2 : 1, 12, two ? W / 2 : urgent ? 120 : W, 132, 2);
     big.period = COUNT_STEP, big.countdown = true;
@@ -419,8 +426,9 @@ struct AlertBoard {
       company[0] = of_hall(a.room).large;
       company[1] = of_hall(talks > 1 && talk[1].room != a.room ? talk[1].room : Room((int(a.room) + 2) % schedule::kRooms)).large;
     }
-    if (two) send(big, 0, uint16_t('0' + a.minutes / 10), loud, 0, 1);
-    send(big, two ? 1 : 0, uint16_t('0' + a.minutes % 10), two && !urgent && talks > 1 ? full(1) : loud, 0, 2);
+    const uint32_t later = again ? BIG_LATER : 0;
+    if (two) send(big, 0, uint16_t('0' + a.minutes / 10), loud, later, 1);
+    send(big, two ? 1 : 0, uint16_t('0' + a.minutes % 10), two && !urgent && talks > 1 ? full(1) : loud, later, 2);
 
     Row& word = set_row(2, flaps + 12, 188, 10, 4, 32, 52, 0);
     word.period = 70;
@@ -577,14 +585,19 @@ struct AlertBoard {
   // ---- Every frame
 
   // Two citizens beside the minutes of the urgent ones, in the colors of the halls.
+  // In the second round their flaps fall first, with that of the minutes, and then they open their eyes.
   void paint_company(Canvas& canvas) {
-    const uint32_t cycle = t % 2600;
-    const int lid = cycle > 2460 ? 100 : 0, turn = t < 900 ? 0 : cycle / 650 == 1 ? 1 : cycle / 650 == 2 ? 2 : 0;
-    const int as = turn * 101 + lid;
+    const uint32_t age = t - begun, cycle = age % 2600;
+    if (again && age < BIG_LATER) return;
+    const uint32_t fallen = again ? (age - BIG_LATER) * 256 / COUNT_STEP : 256;
+    const bool falling = fallen < 256, waking = again && !falling && age < BIG_LATER + COUNT_STEP + 160;
+    const int lid = waking || cycle > 2460 ? 100 : 0, turn = age < 900 ? 0 : cycle / 650 == 1 ? 1 : cycle / 650 == 2 ? 2 : 0;
+    const int as = falling ? 1000 + int(fallen / 16) : turn * 101 + lid;
     if (as == look) return;
     look = as;
     const Row& big = row[1];
-    const int h = big.h - big.gap, w = big.x - 4;
+    const int h = big.h - big.gap, w = big.x - big.gap;
+    const int lower = !falling ? h - h / 2 : fallen < 128 ? 0 : (h - h / 2) * int(fallen - 128) >> 7;
     canvas.row(big.y + big.h + big.below - 1);
     uint8_t body[16];
     for (int i = 0; i < 16; i++) body[i] = uint8_t(i);
@@ -593,7 +606,9 @@ struct AlertBoard {
       const int x = i ? W - w : 0;
       body[color::Green] = hall_color(talk[i && talks > 1 ? 1 : 0].room);
       canvas.rect(x, big.y, w, h / 2, color_of(Plain, TOP));
-      canvas.rect(x, big.y + h / 2, w, h - h / 2, color_of(Plain, BOTTOM));
+      canvas.rect(x, big.y + h / 2, w, lower, color_of(Plain, BOTTOM));
+      canvas.rect(x, big.y + h, w, big.gap + big.below, color::Dark);
+      if (falling) continue;
       const Citizen& c = *company[i];
       // At the minutes, up at what it's about, and at whoever looks.
       const int look_x = turn == 2 ? 0 : i ? -80 : 80, look_y = turn == 1 ? -90 : turn == 2 ? 0 : 10;
@@ -617,8 +632,8 @@ struct AlertBoard {
         const int bottom = r.h - r.gap;
         canvas.rect(x, r.y + bottom, r.w, r.gap + r.below, color::Dark);
         canvas.rect(x + r.w - r.gap, r.y, r.gap, r.h, color::Dark);
-        if (!i) canvas.rect(0, r.y, r.x, r.h + r.below, color::Dark);
-        if (i == r.count - 1) {  // the rest of the last row of flaps goes on to the edge
+        if (!i && r.x) canvas.rect(r.x - r.gap, r.y, r.gap, r.h + r.below, color::Dark);  // beside it is the company
+        if (i == r.count - 1 && !r.x) {  // the rest of the last row of flaps goes on to the edge
           canvas.rect(x + r.w, r.y, W, r.h + r.below, color::Dark);
           canvas.rect(x + r.w, r.y, W, bottom / 2, r.zoom > 4 ? uint8_t(color::Dark) : color_of(Plain, TOP));
           canvas.rect(x + r.w, r.y + bottom / 2, W, bottom - bottom / 2, r.zoom > 4 ? uint8_t(color::Dark) : color_of(Plain, BOTTOM));
@@ -650,13 +665,23 @@ struct AlertBoard {
     }
   }
 
+  // All of it once more, with the minutes that are left by now.
+  void repeat(uint32_t unix_s) {
+    again = true, begun = round;
+    for (int i = 0; i < talks && !by_hand; i++) {
+      const uint32_t left = talk[i].start > unix_s ? (talk[i].start - unix_s + 59) / 60 : 1;
+      talk[i].minutes = uint8_t(std::min<uint32_t>(talk[i].minutes, left));
+    }
+    enter(0);
+  }
+
   void take_turns() {
     const Scene& s = scene[now];
     if (s.kind == Kind::Page && talk[s.talk].urgent()) {
       // The lamp: only its color changes.
       Flap& lamp = row[1].flaps[9];
       if (lamp.still && lamp.to == LAMP) {
-        const uint8_t style = (t / BLINK) & 1 ? uint8_t(Urgent) : uint8_t(Yellow);
+        const uint8_t style = ((t - begun) / BLINK) & 1 ? uint8_t(Urgent) : uint8_t(Yellow);
         if (lamp.to_style != style) lamp.from_style = lamp.to_style = style, lamp.from = LAMP, lamp.steps = 1, lamp.still = false, lamp.painted = 254, lamp.begin = t - row[1].period;
       }
     }
@@ -767,6 +792,7 @@ void TalkAlert::collect(const Schedule& s) {
 void TalkAlert::start(FrameCtx& ctx, Canvas& canvas, Palette& pal) {
   board_ = ctx.arena.make<AlertBoard>();
   AlertBoard& b = *board_;
+  b.by_hand = asked_;
   collect(talks_schedule());
   checked_ = 0, cramped_ = false;
   b.talks = count_;
@@ -810,7 +836,8 @@ void TalkAlert::start(FrameCtx& ctx, Canvas& canvas, Palette& pal) {
     for (int p = 0; p < a.pages; p++, at += ms / a.pages) b.scene[b.scenes++] = {at, AlertBoard::Kind::Page, uint8_t(i), uint8_t(p)};
   }
   if (count_ > 1) b.scene[b.scenes++] = {at, AlertBoard::Kind::Summary, 0, 0}, at += SUMMARY;
-  length_ = at;
+  b.round = at, b.begun = 0, b.again = false;
+  length_ = 2 * at;
   b.enter(0);
 }
 
@@ -818,7 +845,11 @@ void TalkAlert::frame(FrameCtx& ctx, Canvas& canvas, Palette&) {
   AlertBoard& b = *board_;
   if (!count_) return;
   b.t = ctx.t_ms;
-  while (b.now + 1 < b.scenes && b.t >= b.scene[b.now + 1].at) b.enter(b.now + 1);
+  if (!b.again && b.t >= b.round) {
+    b.repeat(now_);
+    for (int i = 0; i < count_; i++) shown_[i].minutes = b.talk[i].minutes;
+  }
+  while (b.now + 1 < b.scenes && b.t - b.begun >= b.scene[b.now + 1].at) b.enter(b.now + 1);
   b.take_turns();
   for (int i = 0; i < b.rows; i++) {
     b.paint_row(canvas, b.row[i]);
