@@ -188,6 +188,9 @@ struct Device final : ConsoleDevice {
     out.line("draw_ms %u.%u worst %u.%u", unsigned(speed.draw_us / 1000), unsigned(speed.draw_us / 100 % 10),
              unsigned(speed.worst_us / 1000), unsigned(speed.worst_us / 100 % 10));
     out.line("strip_us worst %u of 1024", unsigned(display_slowest_strip_us()));
+    uint32_t gap_us = 0;
+    const uint32_t gaps = display_gaps(gap_us);
+    out.line("gap_us worst %u, %u times", unsigned(gap_us), unsigned(gaps));
     out.line("heap_free %u", unsigned(esp_get_free_heap_size()));
     out.line("heap_block %u", unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
     out.line("heap_least %u", unsigned(esp_get_minimum_free_heap_size()));

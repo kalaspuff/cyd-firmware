@@ -46,7 +46,7 @@ void poll(void*) {
   for (int i = 0;; delay(1)) {
     for (; !(DESCRIPTORS[1 + i].flags & OWNED); i = (i + 1) % BUFFERS) {
       const size_t n = DESCRIPTORS[1 + i].flags >> 16;
-      if (void* copy = n > 4 && n <= sizeof in[0] ? malloc(n) : nullptr) {
+      if (void* copy = n > 4 && n <= sizeof in[0] && may_allocate(n) ? malloc(n) : nullptr) {
         memcpy(copy, in[i], n);
         esp_netif_receive(card, copy, n - 4, copy);
       }
@@ -59,8 +59,7 @@ void on_address(void*, esp_event_base_t, int32_t, void*) { xSemaphoreGive(got_ad
 
 }  // namespace
 
-const char* radio_on() {
-  if (card) return nullptr;
+const char* radio_begin() {
   got_address = xSemaphoreCreateBinary();
   esp_netif_init();
   esp_event_loop_create_default();
@@ -85,6 +84,8 @@ const char* radio_on() {
   return nullptr;
 }
 
+const char* radio_on() { return nullptr; }
+
 const char* radio_join(const net::Network&, uint32_t) {
   xSemaphoreTake(got_address, 0);
   esp_netif_action_start(card, nullptr, 0, nullptr);
@@ -97,7 +98,6 @@ const char* radio_address(uint32_t timeout_ms) {
 }
 
 void radio_off() {
-  if (!card) return;
   esp_netif_action_disconnected(card, nullptr, 0, nullptr);
   esp_netif_action_stop(card, nullptr, 0, nullptr);
 }

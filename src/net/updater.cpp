@@ -2,6 +2,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "hal/clock.h"
@@ -28,6 +29,16 @@ constexpr int64_t AGREE_MS = 2000;
 constexpr int64_t JUMP_MS = 60000;    // our own clock is never that wrong once it was right
 constexpr int64_t DATE_S = 10 * 60;   // HTTPS dates may come from a cache that is some minutes old
 constexpr int64_t AHEAD_S = 86400;    // a schedule from further in the future would never be replaced
+
+// What a stage needs, before it begins: free memory and the largest block of it. Without it, a try ends there.
+//
+// The WiFi driver takes 28.2 KB to start and 3.4 KB more to scan; its largest block is a stack of 6.7 KB. If
+// it runs out while it starts, it fails and loses 6.9 KB for good, so this must never let that happen.
+constexpr uint32_t START_FREE = 36000, START_BLOCK = 8000;
+// Joining and DHCP take 1 or 2 KB. Packets, of 1.6 KB each, get nothing below 4 KB: see may_allocate().
+constexpr uint32_t JOIN_FREE = 8000, JOIN_BLOCK = 2500;
+// TCP and what TLS keeps outside the canvas took 9.6 KB, mostly packets.
+constexpr uint32_t DOWNLOAD_FREE = 14000, DOWNLOAD_BLOCK = 2500;
 
 std::atomic<bool> is_looking{false}, wanted{false};
 
@@ -149,15 +160,17 @@ void Updater::step() {
     const std::lock_guard<std::mutex> lock(mutex_);
     shown_.now[0] = shown_.result[0] = 0;
     shown_.stage = Stage::Starting;
+    squeeze_ = shown_.squeeze, shown_.squeeze = {};
     shown_.memory_before = link_.free_memory(), shown_.memory_joined = 0;
   }
   attempt();
   link_.radio_off();
+  link_.let_go();
 
   ended_ = link_.ms();
   tried_ = true;
   // That wasn't the network's fault, so it says nothing about when to try again.
-  const bool soon_again = interrupted_;
+  const bool soon_again = interrupted_ || squeeze_.bytes;
   interrupted_ = false;
   const std::lock_guard<std::mutex> lock(mutex_);
   shown_.stage = Stage::Waiting;
@@ -179,12 +192,24 @@ void Updater::step() {
   shown_.next_at = due_ = ended_ + pause;
 }
 
+bool Updater::enough(Stage stage, const char* what, const Need& need) {
+  if (squeeze_.bytes && squeeze_.from == stage) {
+    link_.hold(squeeze_.bytes);
+    if (squeeze_.unchecked) return true;
+  }
+  const uint32_t free = link_.free_memory(), block = link_.largest_block();
+  if (free >= need.free && block >= need.block) return true;
+  return fail("%s: too little memory, %u bytes free (needs %u), %u in one piece (needs %u)", what, unsigned(free), unsigned(need.free),
+              unsigned(block), unsigned(need.block));
+}
+
 void Updater::attempt() {
+  if (!enough(Stage::Starting, "WiFi", {START_FREE, START_BLOCK})) return;
   if (const char* why = link_.radio_on()) {
     fail("WiFi doesn't start: %s", why);
     return;
   }
-  if (!join()) return;
+  if (!enough(Stage::Joining, "joining", {JOIN_FREE, JOIN_BLOCK}) || !join()) return;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     shown_.stage = Stage::Time;
@@ -301,6 +326,7 @@ bool Updater::fetch() {
   }
   const int slot = active == 0 ? 1 : 0;
   size_t size = 0;
+  if (!enough(Stage::Fetching, "schedule", {DOWNLOAD_FREE, DOWNLOAD_BLOCK})) return false;
   struct Connection {
     Link& link;
     ~Connection() { link.disconnect(), link.give_back(); }
@@ -416,6 +442,7 @@ bool Updater::use(int slot, size_t size) {
 const char* Updater::help() {
   return "wifi                 what it does, and how the last try went\n"
          "wifi try             try now\n"
+         "wifi try <bytes> [start|join|download [unchecked]]   hold back memory from there on, for a test\n"
          "wifi set <ssid> [password]   a second network, for tests; quote names with spaces\n"
          "wifi clear           forget that one\n"
          "schedule             which talks are in use\n";
@@ -459,13 +486,37 @@ bool Updater::tell(Console& out, const char* name, const char* args) {
   return true;
 }
 
+// "20000 download unchecked"
+bool Updater::squeeze_from(const char* args, Squeeze& squeeze) {
+  char bytes[8], stage[10] = "start", unchecked[10] = "";
+  if (!word(args, bytes, sizeof bytes) || (*args && !word(args, stage, sizeof stage)) || (*args && !word(args, unchecked, sizeof unchecked)) || *args) return false;
+  char* end;
+  squeeze.bytes = uint32_t(strtoul(bytes, &end, 10));
+  if (*bytes < '0' || *bytes > '9' || *end || !squeeze.bytes) return false;
+  if (!strcmp(stage, "join")) squeeze.from = Stage::Joining;
+  else if (!strcmp(stage, "download")) squeeze.from = Stage::Fetching;
+  else if (strcmp(stage, "start")) return false;
+  squeeze.unchecked = *unchecked;
+  // The driver is known to lose memory when it can't start, so that check always counts.
+  return !*unchecked || (!strcmp(unchecked, "unchecked") && squeeze.from != Stage::Starting);
+}
+
 bool Updater::command(const char* name, const char* args, const char*& error) {
   if (strcmp(name, "wifi")) return false;
   char what[8];
   Network network;
   if (!word(args, what, sizeof what)) {
     error = "wifi [try|set <ssid> [password]|clear]";
-  } else if (!strcmp(what, "try") && !*args) {
+  } else if (!strcmp(what, "try")) {
+    Squeeze squeeze;
+    if (*args && !squeeze_from(args, squeeze)) {
+      error = "wifi try [bytes to hold back [start|join|download [unchecked]]]";
+      return true;
+    }
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      shown_.squeeze = squeeze;
+    }
     try_now_ = true;
   } else if ((!strcmp(what, "clear") && !*args) || !strcmp(what, "set")) {
     if (*what == 's') {
