@@ -1,5 +1,5 @@
 # Keeps schedule.bin on the schedule-data branch up to date with the official schedule. The
-# device fetches it from
+# device fetches it from the url
 # https://raw.githubusercontent.com/kalaspuff/cyd-firmware/schedule-data/schedule.bin
 name: Schedule
 
