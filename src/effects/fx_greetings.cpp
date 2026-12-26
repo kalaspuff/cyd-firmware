@@ -31,7 +31,7 @@ constexpr Greeting GREETED[] = {
     {"offer", color::Orange, Wave, Melt},
     {"pysen", color::Yellow, Spiral, Wind},
     {"cold north", color::Lavender, Rain, Explode},
-    {"svesäk", color::Coral, Wave, Glitch},
+    {"kalaspuff", color::Coral, Wave, Glitch},
 };
 constexpr int GREETED_COUNT = sizeof GREETED / sizeof GREETED[0];
 constexpr Greeting INTRO = {"GREETINGS TO", color::Light, Rain, Explode};
